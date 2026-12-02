@@ -506,9 +506,9 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
     setTimeout(() => setSucesso(null), 3000);
   };
 
-  // Importar DAV
-  const handleImportarDav = (itensDav: ItemDav[]) => {
-    const novos: FormEntrada[] = itensDav.map((it) => {
+  // Importar DAV: o usuário escolhe se os itens são produtos acabados (Entradas) ou insumos (Saídas)
+  const handleImportarDav = async (itensDav: ItemDav[], destino: 'E' | 'S') => {
+    const base = itensDav.map((it) => {
       const esp = produtosParametrizados[it.idProduto];
       const fator = esp?.fatorConversao || 1;
       return {
@@ -520,14 +520,36 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
         unEstoque: esp?.unEstoque || it.unvenda || 'UN',
         fatorConversao: fator,
         tipoUnBaixa: esp?.tipoUnBaixa || 'E',
-        custoTotalUnit: 0,
-        custoTotalTotal: 0,
         lote: '',
         idCc: centrosCusto[0]?.id || 0,
       };
     });
-    setEntradas((prev) => [...prev, ...novos]);
-    setSucesso(`${itensDav.length} produto(s) importado(s) do DAV para Entradas!`);
+
+    if (destino === 'E') {
+      // Entradas: o custo vem do rateio dos insumos, não do cadastro
+      const novos: FormEntrada[] = base.map((b) => ({ ...b, custoTotalUnit: 0, custoTotalTotal: 0 }));
+      setEntradas((prev) => [...prev, ...novos]);
+      setSucesso(`${itensDav.length} produto(s) importado(s) do DAV para Entradas!`);
+    } else {
+      const novos: FormSaida[] = await Promise.all(
+        base.map(async (b) => {
+          let custo = 0;
+          try {
+            const c = await fetchCustoProduto(b.idPro);
+            custo = c.custo || 0;
+          } catch {}
+          return {
+            ...b,
+            quebraUnControle: 0,
+            quebraUnEstoque: 0,
+            custoTotalUnit: custo,
+            custoTotalTotal: Math.round(b.qtdadeUnControle * custo * 100) / 100,
+          };
+        }),
+      );
+      setSaidas((prev) => [...prev, ...novos]);
+      setSucesso(`${itensDav.length} insumo(s) importado(s) do DAV para Saídas!`);
+    }
     setTimeout(() => setSucesso(null), 3000);
   };
 

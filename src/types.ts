@@ -41,6 +41,8 @@ export interface DbConnectionStatus {
 
 export interface ConfigPublica {
   idEmpresa: number;
+  /** Classificação do DAV (ORCAMENTOM.COD_CLASSIFIC) considerada produção; vazio = todas */
+  davClassificacao: string;
 }
 
 // =====================================================================

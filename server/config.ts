@@ -35,11 +35,15 @@ export const config = {
 
   // Por cliente: vêm de servidores.config (KEY=VALOR por linha); sem a chave, do .env
   get idEmpresa() { return inteiro(valor('ID_EMPRESA'), 1); },
+
+  /** Classificação do DAV (ORCAMENTOM.COD_CLASSIFIC) que é produção; vazio = todas */
+  get classificDav() { return (valor('DAV_CLASSIFICACAO') ?? '9').trim(); },
 };
 
 /** Configurações que o frontend precisa conhecer (sem nada sensível) */
 export function configPublica() {
   return {
     idEmpresa: config.idEmpresa,
+    davClassificacao: config.classificDav,
   };
 }

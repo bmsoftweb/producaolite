@@ -812,12 +812,16 @@ export function createProducaoRouter() {
       let filtroId = '';
       if (idDav) filtroId = `AND B.ID = ${sqlInteiro(idDav)}`;
 
+      // Só DAVs da classificação de produção (query, senão config DAV_CLASSIFICACAO; vazio = todas)
+      const classific = (req.query.classific !== undefined ? String(req.query.classific) : config.classificDav).trim();
+      const filtroClassific = classific ? `AND B.COD_CLASSIFIC = ${sqlTexto(classific, 1)}` : '';
+
       const rows = await consultar(`
         SELECT A.ID_PRODUTO id_produto, C.DESCRICAO descricao, SUM(A.QTDADE) qtd_total, C.UNVENDA unvenda
         FROM ORCAMENTOP A
         LEFT JOIN ORCAMENTOM B ON B.ID = A.ID_ORC
         LEFT JOIN PRODUTOSPRINCIPAL C ON C.ID = A.ID_PRODUTO
-        WHERE B.DATA BETWEEN :d1 AND :d2 ${filtroId}
+        WHERE B.DATA BETWEEN :d1 AND :d2 ${filtroClassific} ${filtroId}
         GROUP BY A.ID_PRODUTO, C.DESCRICAO, C.UNVENDA
         ORDER BY C.DESCRICAO
       `, { d1, d2 });

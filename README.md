@@ -62,6 +62,16 @@ Do ERP: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSREFEMPRESA`, `PRODUT
 
 ## Histórico
 
+### 1.0.5
+- Captura de DAV: a consulta traz só os orçamentos da classificação de produção
+  (`ORCAMENTOM.COD_CLASSIFIC`), configurável em `DAV_CLASSIFICACAO` (padrão `9`, vazio =
+  todas) e editável na própria tela de captura, por consulta.
+- Ao importar, o usuário escolhe o destino dos itens — **Entradas** (produtos acabados,
+  o normal) ou **Saídas** (insumos consumidos, como alguns clientes trabalham). A última
+  escolha volta marcada na captura seguinte.
+- Datas da captura de DAV no padrão `dd/mm/aaaa` com calendário (`DateField`), no lugar
+  do seletor nativo.
+
 ### 1.0.4
 - Nova OP: cada seção (Entradas, Saídas, Mão de Obra) num container próprio, com
   moldura e respiro entre os blocos, em vez de faixas coladas; o cabeçalho da OP também

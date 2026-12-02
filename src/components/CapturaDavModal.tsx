@@ -1,15 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
+import { DateField } from './DateField';
 import { ItemDav } from '../types';
-import { fetchDavs } from '../services/api';
+import { fetchConfigPublica, fetchDavs } from '../services/api';
 import { formatDateBR, hojeISO, formatDecimal } from '../utils/formatters';
 import { INPUT_CLASS, LABEL_CLASS } from '@/components/FormCrm';
 import { FileText, Search, Loader2, Check, AlertCircle } from 'lucide-react';
 
+/** Última escolha de destino (Entradas/Saídas) guardada por navegador */
+const DESTINO_CHAVE = 'producaolite:davDestino';
+
 interface CapturaDavModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImportarItens: (itens: ItemDav[]) => void;
+  /** destino 'E' = Entradas (produtos acabados), 'S' = Saídas (insumos consumidos) */
+  onImportarItens: (itens: ItemDav[], destino: 'E' | 'S') => void;
 }
 
 export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
@@ -20,10 +25,27 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
   const [d1, setD1] = useState(hojeISO(-30));
   const [d2, setD2] = useState(hojeISO());
   const [numDav, setNumDav] = useState('');
+  const [classific, setClassific] = useState('');
+  // Destino dos itens: lembra a última escolha do usuário neste navegador
+  const [destino, setDestino] = useState<'E' | 'S'>(() => {
+    try {
+      return localStorage.getItem(DESTINO_CHAVE) === 'S' ? 'S' : 'E';
+    } catch {
+      return 'E';
+    }
+  });
   const [itens, setItens] = useState<ItemDav[]>([]);
   const [selecionados, setSelecionados] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+
+  // Classificação de produção configurada no servidor (pode ser trocada aqui na busca)
+  useEffect(() => {
+    if (!isOpen) return;
+    fetchConfigPublica()
+      .then((c) => setClassific(c.davClassificacao || ''))
+      .catch(() => {});
+  }, [isOpen]);
 
   const handleBuscar = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -34,6 +56,7 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
         d1,
         d2,
         id: numDav ? parseInt(numDav, 10) : undefined,
+        classific,
       });
       setItens(res);
       // Seleciona todos por padrão
@@ -58,7 +81,10 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
       setErro('Selecione pelo menos um item para importar.');
       return;
     }
-    onImportarItens(itensEscolhidos);
+    try {
+      localStorage.setItem(DESTINO_CHAVE, destino);
+    } catch {}
+    onImportarItens(itensEscolhidos, destino);
     onClose();
   };
 
@@ -67,7 +93,7 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="Capturar Itens do DAV / Orçamento"
-      subtitle="Importe produtos acabados de orçamentos para gerar as ordens de produção"
+      subtitle="Importe os itens do orçamento para as Entradas (produtos acabados) ou para as Saídas (insumos consumidos)"
       size="xl"
     >
       <div className="space-y-4">
@@ -76,28 +102,18 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
           <div className="sm:col-span-3">
             <label className={LABEL_CLASS}>Data Inicial</label>
             <div >
-              <input
-                type="date"
-                value={d1}
-                onChange={(e) => setD1(e.target.value)}
-                className={INPUT_CLASS}
-              />
+              <DateField value={d1} onChange={setD1} />
             </div>
           </div>
 
           <div className="sm:col-span-3">
             <label className={LABEL_CLASS}>Data Final</label>
             <div >
-              <input
-                type="date"
-                value={d2}
-                onChange={(e) => setD2(e.target.value)}
-                className={INPUT_CLASS}
-              />
+              <DateField value={d2} onChange={setD2} />
             </div>
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2">
             <label className={LABEL_CLASS}>Número do DAV (opcional)</label>
             <div >
               <input
@@ -110,7 +126,22 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
             </div>
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-2">
+            <label className={LABEL_CLASS} title="Classificação do DAV (ORCAMENTOM) considerada produção" data-dica-desc="Em branco traz todas as classificações">Classificação</label>
+            <div>
+              <input
+                type="text"
+                maxLength={1}
+                value={classific}
+                onChange={(e) => setClassific(e.target.value.trim())}
+                onFocus={(e) => e.target.select()}
+                placeholder="Todas"
+                className={INPUT_CLASS}
+              />
+            </div>
+          </div>
+
+          <div className="sm:col-span-2">
             <button
               type="submit"
               disabled={loading}
@@ -211,14 +242,25 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
             >
               Cancelar
             </button>
+            <select
+              value={destino}
+              onChange={(e) => setDestino(e.target.value as 'E' | 'S')}
+              title="Para onde os itens do DAV vão"
+              data-dica-desc="O normal é Entradas (produtos acabados); alguns clientes usam o contrário"
+              className={INPUT_CLASS}
+              style={{ width: 'auto' }}
+            >
+              <option value="E">Destino: Entradas (acabados)</option>
+              <option value="S">Destino: Saídas (insumos)</option>
+            </select>
             <button
               type="button"
               disabled={selecionados.size === 0}
               onClick={handleConfirmar}
-              className="px-4 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 active:bg-amber-800 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-sm"
+              className="px-4 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 active:bg-amber-800 disabled:opacity-50 rounded-lg flex items-center gap-1.5 shadow-sm whitespace-nowrap"
             >
               <Check size={14} />
-              <span>Importar para Entradas</span>
+              <span>Importar para {destino === 'E' ? 'Entradas' : 'Saídas'}</span>
             </button>
           </div>
         </div>

@@ -11,6 +11,7 @@ import {
   Lote,
   ProdutoPrincipal,
   PadraoProd,
+  ConfigPublica,
   ItemDav,
   ItemOs,
   ProdutoOs,
@@ -229,9 +230,14 @@ export async function excluirPadrao(id: number): Promise<void> {
 // ------------------------------------------------------------
 // Captura de DAV
 // ------------------------------------------------------------
-export async function fetchDavs(params: { d1: string; d2: string; id?: number }): Promise<ItemDav[]> {
+export async function fetchConfigPublica(): Promise<ConfigPublica> {
+  return get('/api/config');
+}
+
+export async function fetchDavs(params: { d1: string; d2: string; id?: number; classific?: string }): Promise<ItemDav[]> {
   const q = new URLSearchParams({ d1: params.d1, d2: params.d2 });
   if (params.id) q.set('id', String(params.id));
+  if (params.classific !== undefined) q.set('classific', params.classific);
   return get(`/api/producao/davs?${q.toString()}`);
 }
 
