@@ -3,6 +3,7 @@ import {
   consultar,
   consultarUm,
   executar,
+  inserirRetornandoId,
   sqlTexto,
   sqlInteiro,
   sqlNumero,
@@ -193,14 +194,10 @@ export function createProducaoRouter() {
 
       // --- Gravar cabeçalho da OP ---
       const sqlOp = `
-        SELECT ID FROM ESP_WET_PRODUCAO_OP WHERE ID = -1;
         INSERT INTO ESP_WET_PRODUCAO_OP (DATA, DOC, OBS, QTDADE_QUEBRA_UN_ESTOQUE)
-        VALUES (${sqlData(dataOp)}, ${sqlTexto(op?.doc || '', 20)}, ${sqlTexto(op?.obs || '', 200)}, ${sqlNumero(op?.qtdadeQuebraUnEstoque || 0)});
-        SELECT ID id FROM ESP_WET_PRODUCAO_OP ORDER BY ID DESC TOP 1
+        VALUES (${sqlData(dataOp)}, ${sqlTexto(op?.doc || '', 20)}, ${sqlTexto(op?.obs || '', 200)}, ${sqlNumero(op?.qtdadeQuebraUnEstoque || 0)})
       `;
-      const resOp = await consultar(sqlOp);
-      const idOp = Number(resOp[0]?.id);
-      if (!idOp) throw new BmapiError('Falha ao criar a Ordem de Produção.');
+      const idOp = await inserirRetornandoId('ESP_WET_PRODUCAO_OP', sqlOp);
 
       const idsProdutosAfetados: Set<number> = new Set();
 
@@ -227,7 +224,6 @@ export function createProducaoRouter() {
 
         // Inserir o produto da OP
         const sqlProd = `
-          SELECT ID FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID = -1;
           INSERT INTO ESP_WET_PRODUCAO_PRODUTOS
             (ID_PRODUCAO, TIPO_MOV, ID_PRO, DATA, QTDADE_UN_CONTROLE, QTDADE_UN_ESTOQUE,
              CUSTO_TOTAL_UNIT, CUSTO_TOTAL_TOTAL, DATAHORA_MOV, CONTROLE, LOTE, ID_CC)
@@ -236,11 +232,9 @@ export function createProducaoRouter() {
              ${sqlNumero(e.qtdadeUnControle)}, ${sqlNumero(e.qtdadeUnEstoque)},
              ${sqlNumero(e.custoTotalUnit)}, ${sqlNumero(e.custoTotalTotal)},
              ${sqlTexto(agora)}, ${sqlInteiro(e.idPai || idOp)}, ${sqlTexto(e.lote || '')},
-             ${sqlInteiro(e.idCc || 0)});
-          SELECT ID id FROM ESP_WET_PRODUCAO_PRODUTOS ORDER BY ID DESC TOP 1
+             ${sqlInteiro(e.idCc || 0)})
         `;
-        const resProd = await consultar(sqlProd);
-        const idProdItem = Number(resProd[0]?.id);
+        const idProdItem = await inserirRetornandoId('ESP_WET_PRODUCAO_PRODUTOS', sqlProd);
 
         // Atualizar saldo do lote (entrada)
         if (e.lote) {
@@ -298,7 +292,6 @@ export function createProducaoRouter() {
         idsProdutosAfetados.add(idPro);
 
         const sqlProd = `
-          SELECT ID FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID = -1;
           INSERT INTO ESP_WET_PRODUCAO_PRODUTOS
             (ID_PRODUCAO, TIPO_MOV, ID_PRO, DATA, QTDADE_UN_CONTROLE, QTDADE_UN_ESTOQUE,
              QUEBRA_UN_CONTROLE, QUEBRA_UN_ESTOQUE, CUSTO_TOTAL_UNIT, CUSTO_TOTAL_TOTAL,
@@ -309,11 +302,9 @@ export function createProducaoRouter() {
              ${sqlNumero(s.quebraUnControle || 0)}, ${sqlNumero(s.quebraUnEstoque || 0)},
              ${sqlNumero(s.custoTotalUnit)}, ${sqlNumero(s.custoTotalTotal)},
              ${sqlTexto(agora)}, ${sqlInteiro(s.idPai || idOp)}, ${sqlTexto(s.lote || '')},
-             ${sqlInteiro(s.idCc || 0)});
-          SELECT ID id FROM ESP_WET_PRODUCAO_PRODUTOS ORDER BY ID DESC TOP 1
+             ${sqlInteiro(s.idCc || 0)})
         `;
-        const resProd = await consultar(sqlProd);
-        const idProdItem = Number(resProd[0]?.id);
+        const idProdItem = await inserirRetornandoId('ESP_WET_PRODUCAO_PRODUTOS', sqlProd);
 
         // Atualizar saldo do lote (saída)
         if (s.lote) {
@@ -507,14 +498,12 @@ export function createProducaoRouter() {
         `);
         res.json({ ok: true, id: Number(existe.id) });
       } else {
-        const r = await consultar(`
-          SELECT ID FROM ESP_WET_PRODUTOS WHERE ID = -1;
+        const id = await inserirRetornandoId('ESP_WET_PRODUTOS', `
           INSERT INTO ESP_WET_PRODUTOS (ID_PRO, UN_CONTROLE, UN_ESTOQUE, FATOR_CONVERSAO, TIPO_UN_BAIXA, QUEBRA)
           VALUES (${sqlInteiro(idPro)}, ${sqlTexto(unControle || '', 10)}, ${sqlTexto(unEstoque || '', 10)},
-                  ${sqlNumero(fatorConversao || 1)}, ${sqlTexto(tipoUnBaixa || 'E', 1)}, ${sqlTexto(quebra || 'N', 1)});
-          SELECT ID id FROM ESP_WET_PRODUTOS ORDER BY ID DESC TOP 1
+                  ${sqlNumero(fatorConversao || 1)}, ${sqlTexto(tipoUnBaixa || 'E', 1)}, ${sqlTexto(quebra || 'N', 1)})
         `);
-        res.json({ ok: true, id: Number(r[0]?.id) });
+        res.json({ ok: true, id });
       }
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });
@@ -599,14 +588,12 @@ export function createProducaoRouter() {
       );
       if (existe) return res.status(400).json({ error: `Lote '${lote}' já existe para este produto.` });
 
-      const r = await consultar(`
-        SELECT ID FROM PROLOTES WHERE ID = -1;
+      const id = await inserirRetornandoId('PROLOTES', `
         INSERT INTO PROLOTES (ID_EMPRESA, IDPRO, LOTE, QTD, FABRICACAO, VALIDADE)
         VALUES (${sqlInteiro(config.idEmpresa)}, ${sqlInteiro(idPro)}, ${sqlTexto(lote)},
-                0, ${sqlData(fabricacao || hojeISO())}, ${sqlData(validade || hojeISO(365))});
-        SELECT ID id FROM PROLOTES ORDER BY ID DESC TOP 1
+                0, ${sqlData(fabricacao || hojeISO())}, ${sqlData(validade || hojeISO(365))})
       `);
-      res.json({ ok: true, id: Number(r[0]?.id) });
+      res.json({ ok: true, id });
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });
     }
@@ -653,13 +640,11 @@ export function createProducaoRouter() {
     try {
       const { nome, valorHora, idCc } = req.body;
       if (!nome) return res.status(400).json({ error: 'Informe o nome do técnico.' });
-      const r = await consultar(`
-        SELECT ID FROM ESP_WET_TECNICOS WHERE ID = -1;
+      const id = await inserirRetornandoId('ESP_WET_TECNICOS', `
         INSERT INTO ESP_WET_TECNICOS (NOME, VALOR_HORA, ID_CC)
-        VALUES (${sqlTexto(nome, 60)}, ${sqlNumero(valorHora || 0)}, ${sqlInteiro(idCc || 0)});
-        SELECT ID id FROM ESP_WET_TECNICOS ORDER BY ID DESC TOP 1
+        VALUES (${sqlTexto(nome, 60)}, ${sqlNumero(valorHora || 0)}, ${sqlInteiro(idCc || 0)})
       `);
-      res.json({ ok: true, id: Number(r[0]?.id) });
+      res.json({ ok: true, id });
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });
     }
@@ -757,13 +742,9 @@ export function createProducaoRouter() {
       `);
       await executar(`DELETE FROM ESP_WET_PRODUCAO_PADROES WHERE CODIGO = ${sqlTexto(codigo)}`);
 
-      const r = await consultar(`
-        SELECT ID FROM ESP_WET_PRODUCAO_PADROES WHERE ID = -1;
-        INSERT INTO ESP_WET_PRODUCAO_PADROES (CODIGO, NOME) VALUES (${sqlTexto(codigo, 20)}, ${sqlTexto(nome, 60)});
-        SELECT ID id FROM ESP_WET_PRODUCAO_PADROES ORDER BY ID DESC TOP 1
+      const idPadrao = await inserirRetornandoId('ESP_WET_PRODUCAO_PADROES', `
+        INSERT INTO ESP_WET_PRODUCAO_PADROES (CODIGO, NOME) VALUES (${sqlTexto(codigo, 20)}, ${sqlTexto(nome, 60)})
       `);
-      const idPadrao = Number(r[0]?.id);
-      if (!idPadrao) throw new BmapiError('Falha ao criar o padrão de produção.');
 
       for (const p of (produtos || [])) {
         await executar(`

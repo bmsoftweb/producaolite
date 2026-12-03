@@ -12,11 +12,10 @@ import { Servidor } from './servidores.js';
  * Particularidades do DBISAM/bmAPI que moldam o resto do backend:
  *  - não há LIMIT/OFFSET: o limite é "SELECT ... ORDER BY ... TOP n" (TOP no fim);
  *  - campos Memo chegam como "[blob]": leia com CAST(campo AS VARCHAR(n)), n <= 512;
- *  - a bmAPI decide entre Open e ExecSQL pela primeira palavra do comando. Um script
- *    (comandos separados por ";") que começa com SELECT é aberto e devolve as linhas
- *    do ÚLTIMO SELECT, executando os comandos de escrita do meio;
- *  - parâmetros nomeados (:nome) só valem para o PRIMEIRO comando de um script. Em
- *    scripts, os valores entram como literais montados pelas funções sql* abaixo;
+ *  - um comando por requisição: a bmAPI recusa scripts (";" seguido de outro comando).
+ *    Para INSERT + ID gerado use inserirRetornandoId abaixo;
+ *  - parâmetros nomeados (:nome) valem para o comando; nos comandos montados por
+ *    concatenação os valores entram como literais pelas funções sql* abaixo;
  *  - a comparação de texto é sensível a maiúsculas: buscas usam UPPER(coluna).
  */
 
@@ -122,6 +121,18 @@ export async function consultarUm(sql: string, params?: Record<string, any>): Pr
 export async function executar(sql: string, params?: Record<string, any>): Promise<number> {
   const data = await postSql(sql, params);
   return Number(data.rowsAffected ?? 0);
+}
+
+/**
+ * INSERT seguido do ID gerado. Como a bmAPI só aceita um comando por requisição,
+ * são duas: a inserção e a leitura do maior ID da tabela.
+ */
+export async function inserirRetornandoId(tabela: string, sqlInsert: string): Promise<number> {
+  await executar(sqlInsert);
+  const r = await consultarUm(`SELECT ID id FROM ${tabela} ORDER BY ID DESC TOP 1`);
+  const id = Number(r?.id);
+  if (!id) throw new BmapiError(`Falha ao gravar em ${tabela}.`);
+  return id;
 }
 
 /**

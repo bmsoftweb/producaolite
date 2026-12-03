@@ -62,6 +62,13 @@ Do ERP: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSREFEMPRESA`, `PRODUT
 
 ## Histórico
 
+### 1.0.7
+- A bmAPI passou a aceitar **um comando por requisição**: os scripts `SELECT …; INSERT …;
+  SELECT ID TOP 1` (usados para pegar o ID gerado) davam erro 403. Entrou
+  `inserirRetornandoId()` em `bmapi.ts` — INSERT numa requisição e o maior ID da tabela
+  na outra —, aplicado nos sete pontos de gravação (OP, entradas, saídas,
+  `ESP_WET_PRODUTOS`, `PROLOTES`, técnicos e padrões).
+
 ### 1.0.6
 - Erro 403 da bmAPI: o app repete a mensagem da própria bmAPI (somente leitura, tabela
   fora das liberadas ou IP de origem) em vez de dizer sempre "allowWrite=false" — a
