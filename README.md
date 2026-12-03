@@ -62,6 +62,11 @@ Do ERP: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSREFEMPRESA`, `PRODUT
 
 ## Histórico
 
+### 1.0.6
+- Erro 403 da bmAPI: o app repete a mensagem da própria bmAPI (somente leitura, tabela
+  fora das liberadas ou IP de origem) em vez de dizer sempre "allowWrite=false" — a
+  configuração de `allowWrite`/`maxRows` agora vem de `servidores.config` no MySQL.
+
 ### 1.0.5
 - Captura de DAV: a consulta traz só os orçamentos da classificação de produção
   (`ORCAMENTOM.COD_CLASSIFIC`), configurável em `DAV_CLASSIFICACAO` (padrão `9`, vazio =

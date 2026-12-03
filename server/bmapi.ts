@@ -82,7 +82,9 @@ async function postSql(sql: string, params?: Record<string, any>): Promise<any> 
       throw new BmapiError(`A bmAPI recusou o token cadastrado para o servidor ${servidor.numero}.`, 503);
     }
     if (res.status === 403) {
-      throw new BmapiError('A base configurada na bmAPI está somente leitura (allowWrite=false).', 503);
+      // A bmAPI recusa a escrita por allowWrite=false, por tabela fora de tabelasLiberadas
+      // ou por IP de origem: a mensagem dela é o que diz qual é o caso.
+      throw new BmapiError(`A bmAPI do servidor ${servidor.numero} recusou a gravação: ${msg}`, 503);
     }
     if (process.env.DEBUG_SQL === 'true') console.error('[bmAPI] erro:', msg, '\n', sql);
     throw new BmapiError(traduzirErroDbisam(msg), 400);
