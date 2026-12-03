@@ -43,6 +43,8 @@ export interface ConfigPublica {
   idEmpresa: number;
   /** Classificação do DAV (ORCAMENTOM.COD_CLASSIFIC) considerada produção; vazio = todas */
   davClassificacao: string;
+  /** Produzir item capturado de DAV baixa a reserva do estoque */
+  desreservarDav: boolean;
 }
 
 // =====================================================================
@@ -169,6 +171,10 @@ export interface FormEntrada {
   loteValidade?: string;
   idCc: number;
   idPai?: number;
+  /** Item do DAV que originou esta entrada (des-reserva na gravação) */
+  origem?: OrigemDav;
+  /** Quantidade (un. controle) que veio do DAV, para a des-reserva proporcional */
+  qtdImportada?: number;
 }
 
 export interface FormSaida {
@@ -187,6 +193,9 @@ export interface FormSaida {
   lote: string;
   idCc: number;
   idPai?: number;
+  /** Item do DAV que originou esta saída (só rastro: saída não desreserva) */
+  origem?: OrigemDav;
+  qtdImportada?: number;
 }
 
 export interface FormTecnico {
@@ -210,10 +219,29 @@ export interface FormOP {
 
 // DAV para captura
 export interface ItemDav {
+  /** ORCAMENTOP.ID — a chave da reserva do estoque */
+  idItem: number;
+  /** ORCAMENTOM.ID — o número do DAV */
+  idOrc: number;
   idProduto: number;
+  idReferencia: number;
   descricao: string;
   qtdTotal: number;
+  qtdProduzida: number;
+  /** Quanto desse item ainda está reservado (RESERVACARDEX.QTD_PEND) */
+  qtdReservada: number;
   unvenda: string;
+  dataDav: string;
+  nomeCliente: string;
+}
+
+/** Origem de um item da OP: o item do DAV que o gerou (para baixar a reserva) */
+export interface OrigemDav {
+  idOrc: number;
+  idItem: number;
+  idReferencia: number;
+  /** Quantidade do item na unidade de venda do DAV (é nela que a reserva está) */
+  qtdDav: number;
 }
 
 // OS para captura

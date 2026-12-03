@@ -130,8 +130,8 @@ export async function fetchTecnicosOP(idProducao: number): Promise<TecnicoOP[]> 
   return get(`/api/producao/${idProducao}/tecnicos`);
 }
 
-export async function excluirProducao(id: number): Promise<void> {
-  await send('DELETE', `/api/producao/${id}`);
+export async function excluirProducao(id: number): Promise<{ avisos?: string[] }> {
+  return send('DELETE', `/api/producao/${id}`);
 }
 
 // ------------------------------------------------------------
@@ -142,7 +142,7 @@ export async function criarProducao(dados: {
   entradas: FormEntrada[];
   saidas: FormSaida[];
   tecnicos: FormTecnico[];
-}): Promise<{ idOp: number }> {
+}): Promise<{ idOp: number; avisos?: string[] }> {
   return send('POST', '/api/producao', dados);
 }
 
@@ -234,10 +234,18 @@ export async function fetchConfigPublica(): Promise<ConfigPublica> {
   return get('/api/config');
 }
 
-export async function fetchDavs(params: { d1: string; d2: string; id?: number; classific?: string }): Promise<ItemDav[]> {
+export async function fetchDavs(params: {
+  d1: string;
+  d2: string;
+  id?: number;
+  classific?: string;
+  /** Só DAVs que ainda não geraram OP */
+  pendentes?: boolean;
+}): Promise<ItemDav[]> {
   const q = new URLSearchParams({ d1: params.d1, d2: params.d2 });
   if (params.id) q.set('id', String(params.id));
   if (params.classific !== undefined) q.set('classific', params.classific);
+  if (params.pendentes !== undefined) q.set('pendentes', params.pendentes ? 'S' : 'N');
   return get(`/api/producao/davs?${q.toString()}`);
 }
 

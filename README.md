@@ -58,9 +58,40 @@ Próprias: `ESP_WET_PRODUCAO_OP`, `ESP_WET_PRODUCAO_PRODUTOS`, `ESP_WET_PRODUCAO
 `ESP_WET_PRODUCAO_PADROES` (+ `_PRODUTOS` / `_TECNICOS`), `ESP_WET_PRODUTOS`, `ESP_WET_TECNICOS`.
 
 Do ERP: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSREFEMPRESA`, `PRODUTOSCARDEX`,
-`PROCUSTOSEMP`, `PROLOTES`, `PROLOTESCARDEX`, `CCUSTOS`, `ORCAMENTOM`/`ORCAMENTOP`, `OSM`/`OSP`.
+`PROCUSTOSEMP`, `PROLOTES`, `PROLOTESCARDEX`, `CCUSTOS`, `ORCAMENTOM`/`ORCAMENTOP`, `OSM`/`OSP`,
+`RESERVACARDEX` (reserva do DAV).
+
+`ESP_WET_PRODUCAO_PRODUTOS` precisa das colunas `ID_ORC` e `ID_ORC_ITEM` (a origem do item
+no DAV, usada na des-reserva):
+
+```sql
+ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_ORC INTEGER
+ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_ORC_ITEM INTEGER
+```
 
 ## Histórico
+
+### 1.0.8
+- **Des-reserva do DAV na produção**: produzir um item capturado de DAV baixa a reserva do
+  estoque, no mesmo mecanismo da unit compartilhada do ERP (`Units\UFrmMovReserva.pas`) —
+  movimento `FLUXO='D'` no `RESERVACARDEX` (`LINK_TP='MA'`, `LINK_ID` = OP, `INFO='PR000360'`),
+  `QTD_DES`/`QTD_PEND`/`OK` no registro da reserva e `PRODUTOSREFEMPRESA.RESV_DAV`. Tudo em
+  `server/reserva.ts`, com a conferência do cálculo em `server/reserva.check.ts`.
+- A captura de DAV passou a trazer os itens **um a um** (`ORCAMENTOP`), com o nº do DAV,
+  data, cliente e a reserva pendente de cada item: a reserva é por item, então o
+  `GROUP BY` por produto da versão anterior impedia a baixa. Novo filtro "só DAVs que
+  ainda não geraram OP" (padrão ligado), por `ORCAMENTOM.ID_OP`.
+- Ao gravar, o item da OP guarda a origem (colunas novas `ID_ORC` e `ID_ORC_ITEM` em
+  `ESP_WET_PRODUCAO_PRODUTOS`), marca o DAV (`ORCAMENTOM.ID_OP`, `ORCAMENTOP.FLAG_PRODUCAO`
+  e `QTDADE_PRODUZIDA`) e, na exclusão da movimentação, **refaz a reserva** e devolve o DAV
+  para a lista de pendentes.
+- Só as **entradas** desreservam: quem importa o DAV como insumo (destino Saídas) só guarda
+  o rastro. A chave `DESRESERVAR_DAV` (S/N, padrão S) em `servidores.config` desliga a baixa.
+- Falha na des-reserva não derruba a OP já gravada (a bmAPI não tem transação): a resposta
+  volta com `avisos`, mostrados em âmbar na pilha do canto.
+- Correções contra o DBISAM, apuradas no teste em base real: a reserva vem com `OK` nulo
+  (o `NOT OK` da unit do ERP não a encontraria — a busca usa `NOT OK OR OK IS NULL`) e o
+  `ORDER BY` da consulta de DAVs precisa das colunas do próprio SELECT.
 
 ### 1.0.7
 - A bmAPI passou a aceitar **um comando por requisição**: os scripts `SELECT …; INSERT …;

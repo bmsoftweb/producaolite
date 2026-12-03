@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import { DateField } from './DateField';
+import { Toggle } from './Toggle';
 import { ItemDav } from '../types';
 import { fetchConfigPublica, fetchDavs } from '../services/api';
 import { formatDateBR, hojeISO, formatDecimal } from '../utils/formatters';
@@ -26,6 +27,9 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
   const [d2, setD2] = useState(hojeISO());
   const [numDav, setNumDav] = useState('');
   const [classific, setClassific] = useState('');
+  // Só DAVs que ainda não geraram OP: evita produzir (e desreservar) duas vezes
+  const [pendentes, setPendentes] = useState(true);
+  const [desreserva, setDesreserva] = useState(false);
   // Destino dos itens: lembra a última escolha do usuário neste navegador
   const [destino, setDestino] = useState<'E' | 'S'>(() => {
     try {
@@ -43,7 +47,10 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     fetchConfigPublica()
-      .then((c) => setClassific(c.davClassificacao || ''))
+      .then((c) => {
+        setClassific(c.davClassificacao || '');
+        setDesreserva(!!c.desreservarDav);
+      })
       .catch(() => {});
   }, [isOpen]);
 
@@ -57,6 +64,7 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
         d2,
         id: numDav ? parseInt(numDav, 10) : undefined,
         classific,
+        pendentes,
       });
       setItens(res);
       // Seleciona todos por padrão
@@ -151,6 +159,21 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
               <span>Consultar DAVs</span>
             </button>
           </div>
+
+          <div className="sm:col-span-12 flex items-center justify-between gap-3">
+            <Toggle
+              size="sm"
+              checked={pendentes}
+              onChange={setPendentes}
+              label="Só DAVs que ainda não geraram OP"
+              title="Esconde os DAVs já capturados por uma OP"
+            />
+            {desreserva && (
+              <span className="text-[11px] text-stone-500 dark:text-stone-400 whitespace-nowrap">
+                A reserva do item é baixada ao gravar a OP.
+              </span>
+            )}
+          </div>
         </form>
 
         {erro && (
@@ -187,9 +210,13 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
                         className="rounded text-amber-600"
                       />
                     </th>
+                    <th className="p-2.5 text-center">DAV</th>
+                    <th className="p-2.5 text-center">Data</th>
+                    <th className="p-2.5">Cliente</th>
                     <th className="p-2.5">Código</th>
                     <th className="p-2.5">Descrição do Produto</th>
-                    <th className="p-2.5 text-right">Qtd Total</th>
+                    <th className="p-2.5 text-right">Qtd</th>
+                    <th className="p-2.5 text-right">Reservado</th>
                     <th className="p-2.5 text-center">UN</th>
                   </tr>
                 </thead>
@@ -214,10 +241,18 @@ export const CapturaDavModal: React.FC<CapturaDavModalProps> = ({
                             className="rounded text-amber-600"
                           />
                         </td>
+                        <td className="p-2.5 text-center font-mono text-stone-500">{it.idOrc}</td>
+                        <td className="p-2.5 text-center text-stone-500">{formatDateBR(it.dataDav)}</td>
+                        <td className="p-2.5 text-stone-600 dark:text-stone-300 truncate max-w-[14rem]" title={it.nomeCliente}>
+                          {it.nomeCliente}
+                        </td>
                         <td className="p-2.5 font-mono text-stone-500">{it.idProduto}</td>
                         <td className="p-2.5 font-medium">{it.descricao}</td>
                         <td className="p-2.5 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
                           {formatDecimal(it.qtdTotal)}
+                        </td>
+                        <td className="p-2.5 text-right font-mono text-stone-500">
+                          {it.qtdReservada > 0 ? formatDecimal(it.qtdReservada) : '—'}
                         </td>
                         <td className="p-2.5 text-center text-stone-500 font-mono">{it.unvenda || 'UN'}</td>
                       </tr>

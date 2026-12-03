@@ -38,6 +38,9 @@ export const config = {
 
   /** Classificação do DAV (ORCAMENTOM.COD_CLASSIFIC) que é produção; vazio = todas */
   get classificDav() { return (valor('DAV_CLASSIFICACAO') ?? '9').trim(); },
+
+  /** Produzir um item capturado de DAV baixa a reserva do estoque (ReservaCardex / Resv_DAV) */
+  get desreservarDav() { return simNao(valor('DESRESERVAR_DAV'), true); },
 };
 
 /** Configurações que o frontend precisa conhecer (sem nada sensível) */
@@ -45,5 +48,6 @@ export function configPublica() {
   return {
     idEmpresa: config.idEmpresa,
     davClassificacao: config.classificDav,
+    desreservarDav: config.desreservarDav,
   };
 }

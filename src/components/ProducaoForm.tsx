@@ -62,7 +62,7 @@ import {
 
 interface ProducaoFormProps {
   onVoltar: () => void;
-  onProducaoCriada: (idOp: number) => void;
+  onProducaoCriada: (idOp: number, avisos?: string[]) => void;
   opInicial?: {
     op: FormOP;
     entradas: FormEntrada[];
@@ -522,6 +522,14 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
         tipoUnBaixa: esp?.tipoUnBaixa || 'E',
         lote: '',
         idCc: centrosCusto[0]?.id || 0,
+        // Origem no DAV: o servidor usa para baixar a reserva do estoque na gravação
+        origem: {
+          idOrc: it.idOrc,
+          idItem: it.idItem,
+          idReferencia: it.idReferencia,
+          qtdDav: it.qtdTotal,
+        },
+        qtdImportada: it.qtdTotal,
       };
     });
 
@@ -644,7 +652,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
         tecnicos,
       });
 
-      onProducaoCriada(res.idOp);
+      onProducaoCriada(res.idOp, res.avisos);
     } catch (err: any) {
       setErro(err.message || 'Erro ao gravar ordem de produção.');
     } finally {

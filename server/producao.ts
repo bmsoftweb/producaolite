@@ -14,6 +14,14 @@ import {
   BmapiError,
 } from './bmapi.js';
 import { config } from './config.js';
+import {
+  OrigemDav,
+  desreservarItemDav,
+  rereservarItemDav,
+  marcarDavProduzido,
+  desmarcarDavProduzido,
+  qtdProporcional,
+} from './reserva.js';
 
 /**
  * Rotas da API de Ordens de Produção (ProducaoLite).
@@ -200,6 +208,8 @@ export function createProducaoRouter() {
       const idOp = await inserirRetornandoId('ESP_WET_PRODUCAO_OP', sqlOp);
 
       const idsProdutosAfetados: Set<number> = new Set();
+      /** Avisos que não derrubam a OP já gravada (a bmAPI não tem transação) */
+      const avisos: string[] = [];
 
       // --- Gravar entradas (produtos acabados) ---
       for (const e of (entradas || [])) {
@@ -222,19 +232,42 @@ export function createProducaoRouter() {
           }
         }
 
-        // Inserir o produto da OP
+        // Inserir o produto da OP (ID_ORC/ID_ORC_ITEM = item do DAV que originou, se houver)
+        const origem: OrigemDav | null = e.origem?.idItem ? e.origem : null;
         const sqlProd = `
           INSERT INTO ESP_WET_PRODUCAO_PRODUTOS
             (ID_PRODUCAO, TIPO_MOV, ID_PRO, DATA, QTDADE_UN_CONTROLE, QTDADE_UN_ESTOQUE,
-             CUSTO_TOTAL_UNIT, CUSTO_TOTAL_TOTAL, DATAHORA_MOV, CONTROLE, LOTE, ID_CC)
+             CUSTO_TOTAL_UNIT, CUSTO_TOTAL_TOTAL, DATAHORA_MOV, CONTROLE, LOTE, ID_CC,
+             ID_ORC, ID_ORC_ITEM)
           VALUES
             (${sqlInteiro(idOp)}, 'E', ${sqlInteiro(idPro)}, ${sqlData(dataOp)},
              ${sqlNumero(e.qtdadeUnControle)}, ${sqlNumero(e.qtdadeUnEstoque)},
              ${sqlNumero(e.custoTotalUnit)}, ${sqlNumero(e.custoTotalTotal)},
              ${sqlTexto(agora)}, ${sqlInteiro(e.idPai || idOp)}, ${sqlTexto(e.lote || '')},
-             ${sqlInteiro(e.idCc || 0)})
+             ${sqlInteiro(e.idCc || 0)},
+             ${sqlInteiro(origem?.idOrc || 0)}, ${sqlInteiro(origem?.idItem || 0)})
         `;
         const idProdItem = await inserirRetornandoId('ESP_WET_PRODUCAO_PRODUTOS', sqlProd);
+
+        // Veio de um DAV: baixar a reserva do estoque e marcar o item como produzido.
+        // A reserva está na unidade de venda do DAV, então a baixa é proporcional ao
+        // que foi importado (o usuário pode ter mudado a quantidade na OP).
+        if (origem && config.desreservarDav) {
+          const qtdBaixa = qtdProporcional(
+            origem.qtdDav,
+            Number(e.qtdImportada ?? e.qtdadeUnControle),
+            Number(e.qtdadeUnControle),
+          );
+          try {
+            const baixado = await desreservarItemDav(idEmpresa, idOp, origem, qtdBaixa);
+            await marcarDavProduzido(origem, idOp, qtdBaixa);
+            if (baixado <= 0) {
+              avisos.push(`${e.descricao || 'Produto ' + idPro}: o item do DAV ${origem.idOrc} não tinha reserva em aberto — nada a desreservar.`);
+            }
+          } catch (erroReserva: any) {
+            avisos.push(`${e.descricao || 'Produto ' + idPro}: a OP foi gravada, mas a des-reserva do DAV ${origem.idOrc} falhou (${erroReserva.message}). Confira a reserva desse item.`);
+          }
+        }
 
         // Atualizar saldo do lote (entrada)
         if (e.lote) {
@@ -291,18 +324,22 @@ export function createProducaoRouter() {
         const idPro = Number(s.idPro);
         idsProdutosAfetados.add(idPro);
 
+        // Saída vinda de DAV (quem importa o DAV como insumo) guarda a origem, mas não
+        // desreserva: a reserva é do produto que vai ser entregue, não do que foi consumido.
+        const origemS: OrigemDav | null = s.origem?.idItem ? s.origem : null;
         const sqlProd = `
           INSERT INTO ESP_WET_PRODUCAO_PRODUTOS
             (ID_PRODUCAO, TIPO_MOV, ID_PRO, DATA, QTDADE_UN_CONTROLE, QTDADE_UN_ESTOQUE,
              QUEBRA_UN_CONTROLE, QUEBRA_UN_ESTOQUE, CUSTO_TOTAL_UNIT, CUSTO_TOTAL_TOTAL,
-             DATAHORA_MOV, CONTROLE, LOTE, ID_CC)
+             DATAHORA_MOV, CONTROLE, LOTE, ID_CC, ID_ORC, ID_ORC_ITEM)
           VALUES
             (${sqlInteiro(idOp)}, 'S', ${sqlInteiro(idPro)}, ${sqlData(dataOp)},
              ${sqlNumero(s.qtdadeUnControle)}, ${sqlNumero(s.qtdadeUnEstoque)},
              ${sqlNumero(s.quebraUnControle || 0)}, ${sqlNumero(s.quebraUnEstoque || 0)},
              ${sqlNumero(s.custoTotalUnit)}, ${sqlNumero(s.custoTotalTotal)},
              ${sqlTexto(agora)}, ${sqlInteiro(s.idPai || idOp)}, ${sqlTexto(s.lote || '')},
-             ${sqlInteiro(s.idCc || 0)})
+             ${sqlInteiro(s.idCc || 0)},
+             ${sqlInteiro(origemS?.idOrc || 0)}, ${sqlInteiro(origemS?.idItem || 0)})
         `;
         const idProdItem = await inserirRetornandoId('ESP_WET_PRODUCAO_PRODUTOS', sqlProd);
 
@@ -368,7 +405,7 @@ export function createProducaoRouter() {
         `);
       }
 
-      res.json({ ok: true, idOp });
+      res.json({ ok: true, idOp, avisos });
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });
     }
@@ -386,7 +423,8 @@ export function createProducaoRouter() {
 
       const item = await consultarUm(`
         SELECT A.ID id, A.ID_PRODUCAO id_producao, A.TIPO_MOV tipo_mov, A.ID_PRO id_pro,
-               A.QTDADE_UN_ESTOQUE qtdade_un_estoque, A.LOTE lote
+               A.QTDADE_UN_ESTOQUE qtdade_un_estoque, A.LOTE lote,
+               A.ID_ORC id_orc, A.ID_ORC_ITEM id_orc_item
         FROM ESP_WET_PRODUCAO_PRODUTOS A WHERE A.ID = :id
       `, { id });
       if (!item) return res.status(404).json({ error: 'Movimentação não encontrada.' });
@@ -429,8 +467,40 @@ export function createProducaoRouter() {
         `);
       }
 
+      // Veio de DAV: refazer a reserva que a produção baixou e desmarcar o item
+      const idOrcItem = Number(item.id_orc_item || 0);
+      const idOrc = Number(item.id_orc || 0);
+      const avisos: string[] = [];
+      if (idOrcItem && tipoMov === 'E' && config.desreservarDav) {
+        try {
+          const voltou = await rereservarItemDav(
+            idEmpresa,
+            Number(item.id_producao),
+            idOrcItem,
+            Number(ref?.id_ref || 0),
+          );
+          // ponytail: a qtd. a estornar vem do movimento de des-reserva. Item de DAV que
+          // não tinha reserva não deixa esse rastro, e aí QTDADE_PRODUZIDA não baixa;
+          // se isso incomodar, gravar a qtd. na un. do DAV junto com ID_ORC_ITEM.
+          if (voltou > 0) await desmarcarDavProduzido(idOrcItem, voltou);
+        } catch (erroReserva: any) {
+          avisos.push(`A movimentação foi estornada, mas a reserva do DAV ${idOrc} não voltou (${erroReserva.message}).`);
+        }
+      }
+
       // Excluir o item
       await executar(`DELETE FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID = ${sqlInteiro(id)}`);
+
+      // O DAV volta a ficar disponível para captura se não sobrou nada dele nesta OP
+      if (idOrc) {
+        const restam = await consultarUm(
+          `SELECT COUNT(*) n FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID_ORC = :idOrc`,
+          { idOrc },
+        );
+        if (Number(restam?.n || 0) === 0) {
+          await executar(`UPDATE ORCAMENTOM SET ID_OP = 0 WHERE ID = ${sqlInteiro(idOrc)}`);
+        }
+      }
 
       // Verificar se a OP ficou sem itens e excluir a OP também
       const idOp = Number(item.id_producao);
@@ -443,7 +513,7 @@ export function createProducaoRouter() {
         await executar(`DELETE FROM ESP_WET_PRODUCAO_OP WHERE ID = ${sqlInteiro(idOp)}`);
       }
 
-      res.json({ ok: true });
+      res.json({ ok: true, avisos });
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });
     }
@@ -784,6 +854,12 @@ export function createProducaoRouter() {
   // CAPTURA DE DAV (ORCAMENTOM / ORCAMENTOP)
   // =====================================================================
 
+  /**
+   * GET /api/producao/davs
+   * Itens de DAV para captura, um por item (ORCAMENTOP) — a reserva do estoque é por
+   * item, então agrupar por produto impediria a des-reserva. Traz o pendente da reserva
+   * (RESERVACARDEX) de cada item.
+   */
   router.get('/producao/davs', async (req: Request, res: Response) => {
     try {
       const d1 = String(req.query.d1 || hojeISO(-30));
@@ -797,20 +873,38 @@ export function createProducaoRouter() {
       const classific = (req.query.classific !== undefined ? String(req.query.classific) : config.classificDav).trim();
       const filtroClassific = classific ? `AND B.COD_CLASSIFIC = ${sqlTexto(classific, 1)}` : '';
 
+      // Só os que ainda não geraram OP (ORCAMENTOM.ID_OP), para não produzir duas vezes
+      const pendentes = String(req.query.pendentes ?? 'S').toUpperCase().startsWith('S');
+      const filtroPendentes = pendentes ? 'AND (B.ID_OP IS NULL OR B.ID_OP = 0)' : '';
+
       const rows = await consultar(`
-        SELECT A.ID_PRODUTO id_produto, C.DESCRICAO descricao, SUM(A.QTDADE) qtd_total, C.UNVENDA unvenda
+        SELECT
+          A.ID id_item, A.ID_ORC id_orc, A.ID_PRODUTO id_produto, A.ID_REFERENCIA id_referencia,
+          A.QTDADE qtdade, A.QTDADE_PRODUZIDA qtdade_produzida,
+          C.DESCRICAO descricao, C.UNVENDA unvenda,
+          B.DATA data_dav, P.NOME nome_cliente,
+          R.QTD_PEND qtd_reservada
         FROM ORCAMENTOP A
         LEFT JOIN ORCAMENTOM B ON B.ID = A.ID_ORC
         LEFT JOIN PRODUTOSPRINCIPAL C ON C.ID = A.ID_PRODUTO
-        WHERE B.DATA BETWEEN :d1 AND :d2 ${filtroClassific} ${filtroId}
-        GROUP BY A.ID_PRODUTO, C.DESCRICAO, C.UNVENDA
-        ORDER BY C.DESCRICAO
+        LEFT JOIN PESSOAS P ON P.ID = B.ID_CLIENTE
+        LEFT JOIN RESERVACARDEX R ON R.ID_ITEM = A.ID AND R.FLUXO = 'R' AND R.TIPO = 'D'
+        WHERE B.DATA BETWEEN :d1 AND :d2 ${filtroClassific} ${filtroId} ${filtroPendentes}
+        ORDER BY A.ID_ORC, A.ID
+        TOP 500
       `, { d1, d2 });
       res.json(rows.map((r) => ({
+        idItem: Number(r.id_item),
+        idOrc: Number(r.id_orc),
         idProduto: Number(r.id_produto),
+        idReferencia: Number(r.id_referencia || 0),
         descricao: String(r.descricao || '').trim(),
-        qtdTotal: Number(r.qtd_total || 0),
+        qtdTotal: Number(r.qtdade || 0),
+        qtdProduzida: Number(r.qtdade_produzida || 0),
+        qtdReservada: Number(r.qtd_reservada || 0),
         unvenda: String(r.unvenda || '').trim(),
+        dataDav: r.data_dav,
+        nomeCliente: String(r.nome_cliente || '').trim(),
       })));
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });

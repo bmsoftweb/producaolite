@@ -36,6 +36,8 @@ export const ProducaoView: React.FC<ProducaoViewProps> = ({ onImprimirOp }) => {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
   const [sucesso, setSucesso] = useState('');
+  /** Avisos de uma ação que deu certo pela metade (ex.: a des-reserva do DAV) */
+  const [alerta, setAlerta] = useState('');
 
   // Modal de técnicos da OP
   const [opSelecionada, setOpSelecionada] = useState<number | null>(null);
@@ -75,8 +77,9 @@ export const ProducaoView: React.FC<ProducaoViewProps> = ({ onImprimirOp }) => {
 
   const confirmarExclusao = async () => {
     const id = opParaExcluir!;
-    await excluirProducao(id);
+    const res = await excluirProducao(id);
     setOpParaExcluir(null);
+    if (res?.avisos?.length) setAlerta(res.avisos.join(' '));
     setSucesso(`Ordem de Produção #${id} e seus lançamentos no Kardex foram estornados.`);
     await carregar();
   };
@@ -89,8 +92,9 @@ export const ProducaoView: React.FC<ProducaoViewProps> = ({ onImprimirOp }) => {
           setModoFormulario(false);
           carregar();
         }}
-        onProducaoCriada={(idOp) => {
+        onProducaoCriada={(idOp, avisos) => {
           setModoFormulario(false);
+          if (avisos?.length) setAlerta(avisos.join(' '));
           setSucesso(`Ordem de Produção #${idOp} finalizada e gravada.`);
           carregar();
         }}
@@ -282,6 +286,7 @@ export const ProducaoView: React.FC<ProducaoViewProps> = ({ onImprimirOp }) => {
       )}
 
       {erro && <AvisoErro mensagem={erro} onFechar={() => setErro('')} />}
+      {alerta && <AvisoErro mensagem={alerta} tom="alerta" onFechar={() => setAlerta('')} />}
       {sucesso && <AvisoErro mensagem={sucesso} tom="sucesso" onFechar={() => setSucesso('')} />}
     </div>
   );
