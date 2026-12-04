@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Modal } from './Modal';
+import { DateField } from './DateField';
+import { Toggle } from './Toggle';
 import { ItemOs, ProdutoOs } from '../types';
 import { fetchOs, fetchOsProdutos } from '../services/api';
 import { formatDateBR, hojeISO, formatDecimal } from '../utils/formatters';
@@ -24,6 +26,8 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
   const [produtosOs, setProdutosOs] = useState<ProdutoOs[]>([]);
   const [loadingOs, setLoadingOs] = useState(false);
   const [loadingProds, setLoadingProds] = useState(false);
+  // Só OS que ainda não viraram OP: evita consumir (e desreservar) a mesma OS duas vezes
+  const [pendentes, setPendentes] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
 
   const handleBuscar = async (e?: React.FormEvent) => {
@@ -33,7 +37,7 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
       setErro(null);
       setOsSelecionada(null);
       setProdutosOs([]);
-      const res = await fetchOs({ d1, d2 });
+      const res = await fetchOs({ d1, d2, pendentes });
       setOsList(res);
     } catch (err: any) {
       setErro(err.message || 'Erro ao consultar Ordens de Serviço.');
@@ -74,25 +78,15 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
         <form onSubmit={handleBuscar} className="p-3 bg-stone-50 dark:bg-stone-800/40 rounded-xl border border-stone-200 dark:border-stone-800 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
           <div className="sm:col-span-4">
             <label className={LABEL_CLASS}>Data Inicial</label>
-            <div >
-              <input
-                type="date"
-                value={d1}
-                onChange={(e) => setD1(e.target.value)}
-                className={INPUT_CLASS}
-              />
+            <div>
+              <DateField value={d1} onChange={setD1} />
             </div>
           </div>
 
           <div className="sm:col-span-4">
             <label className={LABEL_CLASS}>Data Final</label>
-            <div >
-              <input
-                type="date"
-                value={d2}
-                onChange={(e) => setD2(e.target.value)}
-                className={INPUT_CLASS}
-              />
+            <div>
+              <DateField value={d2} onChange={setD2} />
             </div>
           </div>
 
@@ -105,6 +99,16 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
               {loadingOs ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
               <span>Consultar Ordens de Serviço</span>
             </button>
+          </div>
+
+          <div className="sm:col-span-12">
+            <Toggle
+              size="sm"
+              checked={pendentes}
+              onChange={setPendentes}
+              label="Só OS que ainda não viraram OP"
+              title="Esconde as OS já capturadas por uma produção"
+            />
           </div>
         </form>
 
@@ -151,6 +155,14 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
                           <span className="text-[11px] text-stone-400 font-normal">
                             ({formatDateBR(os.data)})
                           </span>
+                          {os.capturado && (
+                            <span
+                              className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-stone-200 text-stone-600 dark:bg-stone-700 dark:text-stone-300"
+                              title="Esta OS já foi capturada por uma OP"
+                            >
+                              capturada
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate max-w-[200px] mt-0.5">
                           {os.nomeCliente || 'Cliente sem identificação'}
@@ -194,6 +206,7 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
                     <tr>
                       <th className="p-2">Item</th>
                       <th className="p-2 text-right">Qtd</th>
+                      <th className="p-2 text-right">Reservado</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
@@ -202,6 +215,9 @@ export const CapturaOsModal: React.FC<CapturaOsModalProps> = ({
                         <td className="p-2 font-medium">{p.descricao}</td>
                         <td className="p-2 text-right font-mono font-semibold text-amber-600">
                           {formatDecimal(p.qtdade)}
+                        </td>
+                        <td className="p-2 text-right font-mono text-stone-500">
+                          {p.qtdReservada > 0 ? formatDecimal(p.qtdReservada) : '—'}
                         </td>
                       </tr>
                     ))}

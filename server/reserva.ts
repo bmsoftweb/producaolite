@@ -1,22 +1,26 @@
 /**
- * Reserva de estoque do DAV (ReservaCardex + PRODUTOSREFEMPRESA.RESV_DAV).
+ * Reserva de estoque dos documentos do ERP (ReservaCardex + PRODUTOSREFEMPRESA).
  *
  * Mesmo mecanismo da unit compartilhada do ERP (`D:\projetos\Units\UFrmMovReserva.pas`):
  *
- *  - RESERVAR   (quem faz é o ERP, ao gravar o DAV tipo Pedido):
- *      INSERT RESERVACARDEX (TIPO='D', FLUXO='R', QTD, QTD_PEND=QTD,
- *                            LINK_TP='DA', LINK_ID=ORCAMENTOM.ID, ID_ITEM=ORCAMENTOP.ID)
- *      UPDATE PRODUTOSREFEMPRESA SET RESV_DAV = RESV_DAV + QTD
+ *  - RESERVAR   (quem faz é o ERP, ao gravar o DAV tipo Pedido ou a OS):
+ *      INSERT RESERVACARDEX (TIPO, FLUXO='R', QTD, QTD_PEND=QTD,
+ *                            LINK_TP, LINK_ID = documento, ID_ITEM = item do documento)
+ *      UPDATE PRODUTOSREFEMPRESA SET <campo da reserva> = <campo> + QTD
  *
  *  - DESRESERVAR (o que a produção faz aqui):
- *      1. acha o "mestre" pelo ID_ITEM (FLUXO='R', TIPO='D', ainda não OK)
+ *      1. acha o "mestre" pelo ID_ITEM (FLUXO='R', TIPO do documento, ainda não OK)
  *      2. qtd = min(qtd, QTD_PEND)
  *      3. INSERT RESERVACARDEX (FLUXO='D', LINK_TP/LINK_ID = documento que desreservou,
  *                               ID_MESTRE, INFO)
  *      4. UPDATE no mestre: QTD_DES += qtd, QTD_PEND = QTD - QTD_DES, OK = (QTD_DES >= QTD)
- *      5. UPDATE PRODUTOSREFEMPRESA SET RESV_DAV = RESV_DAV - qtd
+ *      5. UPDATE PRODUTOSREFEMPRESA SET <campo da reserva> = <campo> - qtd
  *
- * A chave é sempre o ITEM do DAV (ORCAMENTOP.ID), nunca o produto.
+ * A chave é sempre o ITEM do documento (ORCAMENTOP.ID ou OSP.ID), nunca o produto.
+ *
+ * Por documento:
+ *   DAV  TIPO='D', instantâneo RESV_DAV, item em ORCAMENTOP
+ *   OS   TIPO='O', instantâneo RESV_OS,  item em OSP
  *
  * O enum de documentos do ERP (DA/OS/PV/NF/CF/NC/MA) não tem código para produção:
  * a OP entra como 'MA' (manual) em LINK_TP, com LINK_ID = ID da OP e o número da OP
@@ -26,6 +30,9 @@
  * segura — o movimento de des-reserva entra primeiro (deixa rastro), depois o mestre
  * (derruba o QTD_PEND) e por último o instantâneo. Repetir não duplica, porque a
  * segunda passada já encontra QTD_PEND menor (ou o mestre OK).
+ *
+ * Atenção (visto em base real): a reserva gravada pelo ERP vem com OK nulo, não falso —
+ * o `NOT OK` puro da unit não a encontraria.
  */
 
 import {
@@ -36,20 +43,29 @@ import {
   sqlTexto,
 } from './bmapi.js';
 
-/** De onde veio o item da OP: o item do DAV que o gerou */
-export interface OrigemDav {
-  /** ORCAMENTOM.ID */
-  idOrc: number;
-  /** ORCAMENTOP.ID — a chave da reserva */
+/** Documento que reservou: 'D' = DAV (ORCAMENTOP), 'O' = OS (OSP) */
+export type TipoReserva = 'D' | 'O';
+
+/** De onde veio o item da OP: o item do documento que o gerou */
+export interface OrigemDoc {
+  tipo: TipoReserva;
+  /** ORCAMENTOM.ID ou OSM.ID */
+  idDoc: number;
+  /** ORCAMENTOP.ID ou OSP.ID — a chave da reserva */
   idItem: number;
-  /** ORCAMENTOP.ID_REFERENCIA — a chave do saldo/reserva em PRODUTOSREFEMPRESA */
+  /** ID_REFERENCIA (DAV) / ID_REF (OS) — a chave do saldo em PRODUTOSREFEMPRESA */
   idReferencia: number;
-  /** Quantidade do item na unidade de venda do DAV (é nela que a reserva está) */
-  qtdDav: number;
+  /** Quantidade do item na unidade do documento (é nela que a reserva está) */
+  qtdDoc: number;
 }
 
 /** Documento da OP no LINK_TP do ReservaCardex (o ERP não tem código para produção) */
 const LINK_TP_OP = 'MA';
+
+/** Campo da reserva instantânea em PRODUTOSREFEMPRESA, por tipo de documento */
+export function campoInstantaneo(tipo: TipoReserva): 'RESV_DAV' | 'RESV_OS' {
+  return tipo === 'O' ? 'RESV_OS' : 'RESV_DAV';
+}
 
 /** INFO do movimento de des-reserva: 'PR' + número da OP com 6 dígitos */
 export function infoOp(idOp: number): string {
@@ -67,37 +83,37 @@ export function qtdDesreserva(qtdPedida: number, qtdPendente: number): number {
 
 /**
  * Quantidade a desreservar quando o usuário alterou a quantidade na OP:
- * proporcional ao que foi importado do DAV.
+ * proporcional ao que foi importado do documento.
  */
-export function qtdProporcional(qtdDav: number, qtdImportada: number, qtdGravada: number): number {
-  if (!(qtdImportada > 0)) return Number(qtdDav) || 0;
-  const prop = (Number(qtdDav) || 0) * ((Number(qtdGravada) || 0) / qtdImportada);
+export function qtdProporcional(qtdDoc: number, qtdImportada: number, qtdGravada: number): number {
+  if (!(qtdImportada > 0)) return Number(qtdDoc) || 0;
+  const prop = (Number(qtdDoc) || 0) * ((Number(qtdGravada) || 0) / qtdImportada);
   return Math.max(0, Math.round(prop * 1e6) / 1e6);
 }
 
-/** O registro de reserva em aberto do item do DAV, se houver */
-async function reservaEmAberto(idItem: number) {
+/** O registro de reserva em aberto do item do documento, se houver */
+async function reservaEmAberto(tipo: TipoReserva, idItem: number) {
   return consultarUm(
     `SELECT ID id, QTD_PEND qtd_pend
      FROM RESERVACARDEX
-     WHERE ID_ITEM = :idItem AND FLUXO = 'R' AND TIPO = 'D'
+     WHERE ID_ITEM = :idItem AND FLUXO = 'R' AND TIPO = :tipo
        AND (NOT OK OR OK IS NULL)
      ORDER BY ID TOP 1`,
-    { idItem },
+    { idItem, tipo },
   );
 }
 
 /**
- * Baixa a reserva do item do DAV que a OP produziu.
+ * Baixa a reserva do item do documento que a OP produziu ou consumiu.
  * Devolve quanto foi desreservado (0 = não havia reserva em aberto).
  */
-export async function desreservarItemDav(
+export async function desreservarItem(
   idEmpresa: number,
   idOp: number,
-  origem: OrigemDav,
+  origem: OrigemDoc,
   qtd: number,
 ): Promise<number> {
-  const mestre = await reservaEmAberto(origem.idItem);
+  const mestre = await reservaEmAberto(origem.tipo, origem.idItem);
   if (!mestre) return 0;
 
   const baixa = qtdDesreserva(qtd, Number(mestre.qtd_pend || 0));
@@ -109,8 +125,8 @@ export async function desreservarItemDav(
       (ID_EMPRESA, ID_REF, DATA, HORA, TIPO, FLUXO, QTD, LINK_TP, LINK_ID, ID_MESTRE, INFO)
     VALUES
       (${sqlInteiro(idEmpresa)}, ${sqlInteiro(origem.idReferencia)}, CURRENT_DATE, CURRENT_TIME,
-       'D', 'D', ${sqlNumero(baixa)}, ${sqlTexto(LINK_TP_OP, 2)}, ${sqlInteiro(idOp)},
-       ${sqlInteiro(mestre.id)}, ${sqlTexto(infoOp(idOp), 20)})
+       ${sqlTexto(origem.tipo, 1)}, 'D', ${sqlNumero(baixa)}, ${sqlTexto(LINK_TP_OP, 2)},
+       ${sqlInteiro(idOp)}, ${sqlInteiro(mestre.id)}, ${sqlTexto(infoOp(idOp), 20)})
   `);
 
   // 2. mestre: soma o desreservado e fecha a reserva se zerou o pendente
@@ -125,7 +141,7 @@ export async function desreservarItemDav(
   // 3. reserva instantânea da referência
   await executar(`
     UPDATE PRODUTOSREFEMPRESA
-    SET RESV_DAV = COALESCE(RESV_DAV, 0) - ${sqlNumero(baixa)}
+    SET ${campoInstantaneo(origem.tipo)} = COALESCE(${campoInstantaneo(origem.tipo)}, 0) - ${sqlNumero(baixa)}
     WHERE ID_EMPRESA = ${sqlInteiro(idEmpresa)} AND ID_REF = ${sqlInteiro(origem.idReferencia)}
   `);
 
@@ -133,20 +149,21 @@ export async function desreservarItemDav(
 }
 
 /**
- * Refaz a reserva do item do DAV quando a movimentação da OP é excluída:
+ * Refaz a reserva do item do documento quando a movimentação da OP é excluída:
  * o caminho inverso, usando o movimento 'D' que a OP gravou como rastro.
  * Devolve quanto voltou a ficar reservado.
  */
-export async function rereservarItemDav(
+export async function rereservarItem(
   idEmpresa: number,
   idOp: number,
-  idItemDav: number,
+  tipo: TipoReserva,
+  idItemDoc: number,
   idReferencia: number,
 ): Promise<number> {
   const mestre = await consultarUm(
     `SELECT ID id FROM RESERVACARDEX
-     WHERE ID_ITEM = :idItem AND FLUXO = 'R' AND TIPO = 'D' ORDER BY ID TOP 1`,
-    { idItem: idItemDav },
+     WHERE ID_ITEM = :idItem AND FLUXO = 'R' AND TIPO = :tipo ORDER BY ID TOP 1`,
+    { idItem: idItemDoc, tipo },
   );
   if (!mestre) return 0;
 
@@ -171,7 +188,7 @@ export async function rereservarItemDav(
 
   await executar(`
     UPDATE PRODUTOSREFEMPRESA
-    SET RESV_DAV = COALESCE(RESV_DAV, 0) + ${sqlNumero(volta)}
+    SET ${campoInstantaneo(tipo)} = COALESCE(${campoInstantaneo(tipo)}, 0) + ${sqlNumero(volta)}
     WHERE ID_EMPRESA = ${sqlInteiro(idEmpresa)} AND ID_REF = ${sqlInteiro(idRef)}
   `);
 
@@ -181,29 +198,50 @@ export async function rereservarItemDav(
 }
 
 /**
- * Marca no DAV que o item foi produzido: a OP no cabeçalho (ORCAMENTOM.ID_OP, que é o
- * que tira o DAV da lista de pendentes) e a quantidade no item (ORCAMENTOP).
+ * Marca no documento que o item virou produção.
+ *  - DAV: no cabeçalho, CAPTURADO = 'S' (o que o grid de DAV do ERP mostra) e a OP
+ *    (ORCAMENTOM.ID_OP, que é o que tira o DAV da lista de pendentes daqui); no item,
+ *    a quantidade produzida (ORCAMENTOP).
+ *  - OS: só o cabeçalho (OSM.CAPTURADO), que é o que a OS tem.
  */
-export async function marcarDavProduzido(origem: OrigemDav, idOp: number, qtd: number) {
+export async function marcarDocProduzido(origem: OrigemDoc, idOp: number, qtd: number) {
+  if (origem.tipo === 'O') {
+    await executar(`UPDATE OSM SET CAPTURADO = TRUE WHERE ID = ${sqlInteiro(origem.idDoc)}`);
+    return;
+  }
   await executar(`
     UPDATE ORCAMENTOP
     SET FLAG_PRODUCAO = 'S', QTDADE_PRODUZIDA = COALESCE(QTDADE_PRODUZIDA, 0) + ${sqlNumero(qtd)}
     WHERE ID = ${sqlInteiro(origem.idItem)}
   `);
   await executar(`
-    UPDATE ORCAMENTOM SET ID_OP = ${sqlInteiro(idOp)} WHERE ID = ${sqlInteiro(origem.idOrc)}
+    UPDATE ORCAMENTOM SET CAPTURADO = 'S', ID_OP = ${sqlInteiro(idOp)}
+    WHERE ID = ${sqlInteiro(origem.idDoc)}
   `);
 }
 
-/** Desmarca o item do DAV na exclusão da movimentação da OP */
-export async function desmarcarDavProduzido(idItemDav: number, qtd: number) {
+/** Desmarca o item do documento na exclusão da movimentação da OP */
+export async function desmarcarDocProduzido(tipo: TipoReserva, idItemDoc: number, qtd: number) {
+  if (tipo === 'O') return; // a OS é desmarcada pelo cabeçalho, em marcarDocNaoCapturado
   await executar(`
     UPDATE ORCAMENTOP
     SET QTDADE_PRODUZIDA = COALESCE(QTDADE_PRODUZIDA, 0) - ${sqlNumero(qtd)}
-    WHERE ID = ${sqlInteiro(idItemDav)}
+    WHERE ID = ${sqlInteiro(idItemDoc)}
   `);
   await executar(`
     UPDATE ORCAMENTOP SET FLAG_PRODUCAO = ''
-    WHERE ID = ${sqlInteiro(idItemDav)} AND COALESCE(QTDADE_PRODUZIDA, 0) <= 0
+    WHERE ID = ${sqlInteiro(idItemDoc)} AND COALESCE(QTDADE_PRODUZIDA, 0) <= 0
   `);
+}
+
+/** O documento volta para a lista de pendentes: nada dele sobrou em nenhuma OP */
+export async function marcarDocNaoCapturado(tipo: TipoReserva, idDoc: number) {
+  if (tipo === 'O') {
+    await executar(`UPDATE OSM SET CAPTURADO = FALSE WHERE ID = ${sqlInteiro(idDoc)}`);
+    return;
+  }
+  // CAPTURADO fica 'S' de propósito: o ERP também o marca ao faturar o DAV (NF/cupom), e
+  // aqui não dá para saber se o 'S' é nosso ou do faturamento. Voltar para vazio poderia
+  // liberar um DAV já faturado para ser faturado de novo.
+  await executar(`UPDATE ORCAMENTOM SET ID_OP = 0 WHERE ID = ${sqlInteiro(idDoc)}`);
 }

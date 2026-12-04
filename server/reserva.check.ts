@@ -3,7 +3,7 @@
  *   npx tsx server/reserva.check.ts
  */
 import assert from 'node:assert/strict';
-import { qtdDesreserva, qtdProporcional, infoOp } from './reserva.js';
+import { qtdDesreserva, qtdProporcional, infoOp, campoInstantaneo } from './reserva.js';
 
 // Nunca desreserva mais do que está pendente na reserva
 assert.equal(qtdDesreserva(10, 4), 4);
@@ -27,6 +27,10 @@ assert.equal(qtdProporcional(100, 100, 100), 100);
 assert.equal(qtdProporcional(12, 6, 3), 6); // DAV em dúzias, OP em unidades
 assert.equal(qtdProporcional(100, 0, 50), 100); // sem base: mantém a qtd do DAV
 assert.equal(qtdProporcional(100, 100, -1), 0);
+
+// Cada documento mexe no seu campo de reserva instantânea
+assert.equal(campoInstantaneo('D'), 'RESV_DAV');
+assert.equal(campoInstantaneo('O'), 'RESV_OS');
 
 // Rastro da OP no movimento de des-reserva
 assert.equal(infoOp(123), 'PR000123');

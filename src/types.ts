@@ -172,7 +172,7 @@ export interface FormEntrada {
   idCc: number;
   idPai?: number;
   /** Item do DAV que originou esta entrada (des-reserva na gravação) */
-  origem?: OrigemDav;
+  origem?: OrigemDoc;
   /** Quantidade (un. controle) que veio do DAV, para a des-reserva proporcional */
   qtdImportada?: number;
 }
@@ -193,8 +193,8 @@ export interface FormSaida {
   lote: string;
   idCc: number;
   idPai?: number;
-  /** Item do DAV que originou esta saída (só rastro: saída não desreserva) */
-  origem?: OrigemDav;
+  /** Item do documento que originou esta saída: item de OS desreserva, de DAV só rastro */
+  origem?: OrigemDoc;
   qtdImportada?: number;
 }
 
@@ -235,13 +235,17 @@ export interface ItemDav {
   nomeCliente: string;
 }
 
-/** Origem de um item da OP: o item do DAV que o gerou (para baixar a reserva) */
-export interface OrigemDav {
-  idOrc: number;
+/** Origem de um item da OP: o item do documento que o gerou (para baixar a reserva) */
+export interface OrigemDoc {
+  /** 'D' = DAV (ORCAMENTOP), 'O' = OS (OSP) */
+  tipo: 'D' | 'O';
+  /** ORCAMENTOM.ID ou OSM.ID */
+  idDoc: number;
+  /** ORCAMENTOP.ID ou OSP.ID */
   idItem: number;
   idReferencia: number;
-  /** Quantidade do item na unidade de venda do DAV (é nela que a reserva está) */
-  qtdDav: number;
+  /** Quantidade do item na unidade do documento (é nela que a reserva está) */
+  qtdDoc: number;
 }
 
 // OS para captura
@@ -250,12 +254,18 @@ export interface ItemOs {
   data: string;
   nomeCliente: string;
   complemento: string;
-  capturado: string;
+  /** OSM.CAPTURADO: a OS já virou produção */
+  capturado: boolean;
 }
 
 export interface ProdutoOs {
+  /** OSP.ID — a chave da reserva do estoque */
   id: number;
   idPro: number;
+  idReferencia: number;
   descricao: string;
+  unvenda: string;
   qtdade: number;
+  /** Quanto dessa peça ainda está reservado para a OS (RESERVACARDEX.QTD_PEND) */
+  qtdReservada: number;
 }

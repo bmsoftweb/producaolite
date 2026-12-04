@@ -59,17 +59,34 @@ Próprias: `ESP_WET_PRODUCAO_OP`, `ESP_WET_PRODUCAO_PRODUTOS`, `ESP_WET_PRODUCAO
 
 Do ERP: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSREFEMPRESA`, `PRODUTOSCARDEX`,
 `PROCUSTOSEMP`, `PROLOTES`, `PROLOTESCARDEX`, `CCUSTOS`, `ORCAMENTOM`/`ORCAMENTOP`, `OSM`/`OSP`,
-`RESERVACARDEX` (reserva do DAV).
+`RESERVACARDEX` (reserva do DAV e da OS).
 
-`ESP_WET_PRODUCAO_PRODUTOS` precisa das colunas `ID_ORC` e `ID_ORC_ITEM` (a origem do item
-no DAV, usada na des-reserva):
+`ESP_WET_PRODUCAO_PRODUTOS` precisa das colunas de origem do item (DAV ou OS), usadas na
+des-reserva:
 
 ```sql
 ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_ORC INTEGER
 ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_ORC_ITEM INTEGER
+ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_OS INTEGER
+ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_OS_ITEM INTEGER
 ```
 
 ## Histórico
+
+### 1.0.9
+- **Des-reserva também nas Saídas**: item capturado de DAV ou de OS baixa a reserva em
+  qualquer destino da OP (Entradas ou Saídas). Na 1.0.8 só as entradas desreservavam, e quem
+  importa o DAV como insumo ficava com a reserva pendurada. No estorno, o tipo do documento
+  sai da coluna preenchida (`ID_ORC_ITEM` ou `ID_OS_ITEM`), não do lado da OP.
+- O DAV capturado fica marcado como **capturado** no grid do ERP (`ORCAMENTOM.CAPTURADO = 'S'`,
+  além do `ID_OP`). Excluir a OP devolve a reserva e zera o `ID_OP`, mas **mantém** o
+  `CAPTURADO`: o ERP também o marca no faturamento, e voltá-lo a vazio poderia liberar um DAV
+  já faturado para novo faturamento.
+- **Captura de OS com des-reserva**: os itens da OS guardam a origem (colunas novas `ID_OS` e
+  `ID_OS_ITEM`), baixam `RESERVACARDEX` (`TIPO='O'`) e `PRODUTOSREFEMPRESA.RESV_OS`, marcam
+  `OSM.CAPTURADO`; a exclusão refaz a reserva e desmarca a OS. A tela da OS ganhou datas
+  `dd/mm/aaaa`, o filtro "só OS que ainda não viraram OP", a coluna Reservado e o selo
+  "capturada".
 
 ### 1.0.8
 - **Des-reserva do DAV na produção**: produzir um item capturado de DAV baixa a reserva do

@@ -252,8 +252,15 @@ export async function fetchDavs(params: {
 // ------------------------------------------------------------
 // Captura de OS
 // ------------------------------------------------------------
-export async function fetchOs(params: { d1: string; d2: string }): Promise<ItemOs[]> {
-  return get(`/api/producao/os?d1=${params.d1}&d2=${params.d2}`);
+export async function fetchOs(params: {
+  d1: string;
+  d2: string;
+  /** Só OS que ainda não viraram OP */
+  pendentes?: boolean;
+}): Promise<ItemOs[]> {
+  const q = new URLSearchParams({ d1: params.d1, d2: params.d2 });
+  if (params.pendentes !== undefined) q.set('pendentes', params.pendentes ? 'S' : 'N');
+  return get(`/api/producao/os?${q.toString()}`);
 }
 
 export async function fetchOsProdutos(idOs: number): Promise<ProdutoOs[]> {

@@ -524,10 +524,11 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
         idCc: centrosCusto[0]?.id || 0,
         // Origem no DAV: o servidor usa para baixar a reserva do estoque na gravação
         origem: {
-          idOrc: it.idOrc,
+          tipo: 'D' as const,
+          idDoc: it.idOrc,
           idItem: it.idItem,
           idReferencia: it.idReferencia,
-          qtdDav: it.qtdTotal,
+          qtdDoc: it.qtdTotal,
         },
         qtdImportada: it.qtdTotal,
       };
@@ -587,6 +588,15 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
           custoTotalTotal: Math.round(p.qtdade * custo * 100) / 100,
           lote: '',
           idCc: centrosCusto[0]?.id || 0,
+          // Origem na OS: consumir a peça baixa a reserva que a OS fez dela
+          origem: {
+            tipo: 'O' as const,
+            idDoc: idOs,
+            idItem: p.id,
+            idReferencia: p.idReferencia,
+            qtdDoc: p.qtdade,
+          },
+          qtdImportada: p.qtdade,
         };
       }),
     );
