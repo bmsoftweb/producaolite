@@ -25,16 +25,17 @@ interface LoginViewProps {
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
-  // Token (X-API-Key) do servidor do cliente: nunca fica guardado no navegador
-  const [tokenServidor, setTokenServidor] = useState('');
+  const [lembrete] = useState(lerLembrete);
+  // Token (X-API-Key) do servidor do cliente
+  const [tokenServidor, setTokenServidor] = useState(lembrete?.tokenServidor || '');
   const [mostrarToken, setMostrarToken] = useState(false);
   const [servidorInfo, setServidorInfo] = useState<{ identificacao: string; connected: boolean } | null>(null);
   const [checandoServidor, setChecandoServidor] = useState(false);
 
-  const [email, setEmail] = useState<string>(() => lerLembrete() || '');
-  const [senha, setSenha] = useState('');
+  const [email, setEmail] = useState(lembrete?.email || '');
+  const [senha, setSenha] = useState(lembrete?.senha || '');
   const [mostrarSenha, setMostrarSenha] = useState(false);
-  const [lembrar, setLembrar] = useState<boolean>(() => !!lerLembrete());
+  const [lembrar, setLembrar] = useState(!!lembrete);
 
   const [entrando, setEntrando] = useState(false);
   const [erro, setErro] = useState('');
@@ -76,8 +77,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     try {
       const res = await login(chave, email.trim() || 'admin', senha);
 
-      // Só o usuário é lembrado; o token do servidor não é guardado
-      if (lembrar && email.trim()) salvarLembrete(email.trim());
+      if (lembrar) salvarLembrete({ tokenServidor: chave, email: email.trim(), senha });
       else limparLembrete();
 
       onLoginSuccess({ token: res.token, usuario: res.usuario, empresa: res.empresa, servidor: res.servidor, lembrar });
@@ -213,7 +213,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   id="input-login-token"
                   type={mostrarToken ? 'text' : 'password'}
                   required
-                  autoFocus
+                  autoFocus={!lembrete?.tokenServidor}
                   autoComplete="off"
                   spellCheck={false}
                   value={tokenServidor}
@@ -298,15 +298,16 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 size="sm"
                 label={
                   <span className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                    Lembrar meu usuário
+                    Lembrar neste dispositivo
                   </span>
                 }
-                title="Traz o usuário preenchido no próximo acesso. O token do servidor nunca é guardado."
+                title="Guarda o token do servidor, o usuário e a senha neste navegador. Não use em computador compartilhado."
               />
             </div>
 
             <button
               type="submit"
+              autoFocus={!!lembrete?.tokenServidor}
               disabled={entrando}
               className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3.5 rounded-xl shadow-lg shadow-amber-200 dark:shadow-none transition-all flex items-center justify-center gap-2 mt-2 group disabled:opacity-70 cursor-pointer"
             >

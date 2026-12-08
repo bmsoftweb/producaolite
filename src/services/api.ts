@@ -48,7 +48,8 @@ async function parseOrThrow(res: Response): Promise<any> {
   if (!res.ok) {
     const msg = data?.error || `Falha na requisição (HTTP ${res.status}).`;
     if (res.status === 401 && tokenAtual && aoExpirar) aoExpirar(msg);
-    throw new Error(msg);
+    // alerta: falta algo do usuário (aviso âmbar), não é falha
+    throw Object.assign(new Error(msg), { alerta: Boolean(data?.alerta) });
   }
   return data;
 }

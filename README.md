@@ -73,6 +73,18 @@ ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_OS_ITEM INTEGER
 
 ## Histórico
 
+### 1.0.10
+- **Erro ao salvar OP com lote** (DBISAM 11949): o DBISAM não aceita subselect no `VALUES` do
+  `INSERT`; o ID do lote agora é buscado antes, em consulta separada.
+- **Exclusão de OP**: a tela enviava o número da OP e o servidor procurava um item com esse ID
+  ("Movimentação não encontrada", ou estorno do item de outra OP). Agora a exclusão estorna
+  todos os itens da OP (kardex, lote, estoque e reserva) e apaga técnicos e cabeçalho. Item sem
+  lançamento no kardex não mexe no estoque e volta um aviso para conferir o saldo.
+- **Lote obrigatório nas Saídas**: produto com lote controlado (`PRODUTOSPRINCIPAL.CONTROLE_LOTE`
+  `C` ou `M`) sem lote informado gera um alerta e a OP não é gravada.
+- **Login**: "Lembrar neste dispositivo" guarda também o token do servidor e a senha, no
+  navegador (base64, não é criptografia).
+
 ### 1.0.9
 - **Des-reserva também nas Saídas**: item capturado de DAV ou de OS baixa a reserva em
   qualquer destino da OP (Entradas ou Saídas). Na 1.0.8 só as entradas desreservavam, e quem

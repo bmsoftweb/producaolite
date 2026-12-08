@@ -47,11 +47,34 @@ export function limparSessao() {
   }, undefined);
 }
 
-export function lerLembrete(): string | null {
-  return seguro(() => localStorage.getItem(LEMBRETE), null);
+/**
+ * "Lembrar neste dispositivo": token do servidor, usuário e senha do último acesso.
+ * ATENÇÃO: o base64 só evita a leitura de relance; NÃO é criptografia.
+ */
+export interface Lembrete {
+  tokenServidor: string;
+  email: string;
+  senha: string;
 }
-export function salvarLembrete(email: string) {
-  seguro(() => localStorage.setItem(LEMBRETE, email), undefined);
+
+const codificar = (s: string) => btoa(unescape(encodeURIComponent(s)));
+const decodificar = (s?: string) => (s ? decodeURIComponent(escape(atob(s))) : '');
+
+export function lerLembrete(): Lembrete | null {
+  return seguro(() => {
+    const bruto = localStorage.getItem(LEMBRETE);
+    if (!bruto) return null;
+    // Até a 1.0.9 a chave guardava só o usuário, em texto puro
+    if (!bruto.startsWith('{')) return { tokenServidor: '', email: bruto, senha: '' };
+    const l = JSON.parse(bruto);
+    return { tokenServidor: decodificar(l.tokenServidor), email: String(l.email || ''), senha: decodificar(l.senha) };
+  }, null);
+}
+export function salvarLembrete({ tokenServidor, email, senha }: Lembrete) {
+  seguro(
+    () => localStorage.setItem(LEMBRETE, JSON.stringify({ tokenServidor: codificar(tokenServidor), email, senha: codificar(senha) })),
+    undefined,
+  );
 }
 export function limparLembrete() {
   seguro(() => localStorage.removeItem(LEMBRETE), undefined);

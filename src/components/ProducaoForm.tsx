@@ -116,6 +116,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
   // Estado de envio e erros
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [alerta, setAlerta] = useState<string | null>(null);
   const [sucesso, setSucesso] = useState<string | null>(null);
 
   // Confirmação de remoção de linha (entrada, saída ou técnico)
@@ -613,6 +614,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
   // Validação e Conclusão da Produção
   const handleConcluirProducao = async () => {
     setErro(null);
+    setAlerta(null);
 
     if (entradas.length === 0) {
       setErro('Informe pelo menos 1 produto de Entrada (Produto Acabado).');
@@ -664,7 +666,8 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
 
       onProducaoCriada(res.idOp, res.avisos);
     } catch (err: any) {
-      setErro(err.message || 'Erro ao gravar ordem de produção.');
+      if (err.alerta) setAlerta(err.message);
+      else setErro(err.message || 'Erro ao gravar ordem de produção.');
     } finally {
       setSalvando(false);
     }
@@ -1216,6 +1219,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
       )}
 
       {erro && <AvisoErro mensagem={erro} onFechar={() => setErro(null)} />}
+      {alerta && <AvisoErro mensagem={alerta} tom="alerta" onFechar={() => setAlerta(null)} />}
       {sucesso && <AvisoErro mensagem={sucesso} tom="sucesso" onFechar={() => setSucesso(null)} />}
 
       {/* Modais Anexados */}

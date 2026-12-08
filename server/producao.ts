@@ -9,9 +9,11 @@ import {
   sqlNumero,
   sqlData,
   sqlDataHora,
+  sqlListaInteiros,
   agoraISO,
   hojeISO,
   BmapiError,
+  Linha,
 } from './bmapi.js';
 import { config } from './config.js';
 import {
@@ -96,6 +98,112 @@ async function baixarReserva(
     }
   } catch (err: any) {
     avisos.push(`${quem}: a OP foi gravada, mas a des-reserva falhou (${err.message}). Confira a reserva desse item.`);
+  }
+}
+
+/** ID do lote do produto. Consulta à parte: o DBISAM não aceita subselect no VALUES do INSERT */
+async function buscarIdLote(idPro: number, lote: string): Promise<number | null> {
+  const r = await consultarUm(
+    `SELECT ID id FROM PROLOTES WHERE IDPRO = :idPro AND LOTE = :lote ORDER BY ID TOP 1`,
+    { idPro, lote },
+  );
+  return r ? Number(r.id) : null;
+}
+
+/** Produtos das saídas com lote controlado (CONTROLE_LOTE: C = defensivos, M = sementes; N ou nulo não controla) e sem lote */
+async function saidasSemLote(saidas: any[]): Promise<string[]> {
+  const ids = [...new Set(saidas.filter((s) => !String(s.lote || '').trim()).map((s) => Number(s.idPro)))];
+  if (!ids.length) return [];
+  const rows = await consultar(`
+    SELECT ID id, DESCRICAO descricao FROM PRODUTOSPRINCIPAL
+    WHERE ID IN (${sqlListaInteiros(ids)}) AND CONTROLE_LOTE IN ('C', 'M')
+    ORDER BY DESCRICAO
+  `);
+  return rows.map((r) => String(r.descricao || `Produto ${r.id}`).trim());
+}
+
+/** Estorna e exclui um item da OP: kardex, lote, estoque e reserva do documento de origem */
+async function estornarItem(item: Linha, avisos: string[]) {
+  const id = Number(item.id);
+  const idEmpresa = config.idEmpresa;
+  const idPro = Number(item.id_pro);
+  const qtd = Number(item.qtdade_un_estoque || 0);
+  const tipoMov = String(item.tipo_mov || '').trim();
+  const lote = String(item.lote || '').trim();
+
+  // Estornar Kardex
+  const cardex = await consultarUm(
+    `SELECT ID id, ID_REFERENCIA id_ref FROM PRODUTOSCARDEX WHERE LINK_TP = 'PR' AND LINK_ID = :id ORDER BY ID TOP 1`,
+    { id },
+  );
+  if (cardex) await executar(`DELETE FROM PRODUTOSCARDEX WHERE ID = ${sqlInteiro(cardex.id)}`);
+
+  // Estornar lote
+  if (lote) {
+    const loteReg = await consultarUm(
+      `SELECT ID id FROM PROLOTES WHERE IDPRO = :idPro AND LOTE = :lote ORDER BY ID TOP 1`,
+      { idPro, lote },
+    );
+    if (loteReg) {
+      const sinal = tipoMov === 'E' ? '-' : '+';
+      await executar(`UPDATE PROLOTES SET QTD = QTD ${sinal} ${sqlNumero(qtd)} WHERE ID = ${sqlInteiro(loteReg.id)}`);
+      await executar(`DELETE FROM PROLOTESCARDEX WHERE LINK_TP = 'PR' AND LINK_ID = ${sqlInteiro(id)}`);
+    }
+  }
+
+  // Estornar saldo em PRODUTOSREFEMPRESA
+  const ref = await consultarUm(
+    `SELECT A.ID id_ref FROM PRODUTOSREFERENCIA A WHERE A.ID_PRODUTO = :idPro ORDER BY A.ID TOP 1`,
+    { idPro },
+  );
+  // Sem kardex, a gravação parou antes de mexer no estoque: estornar deixaria o saldo errado
+  if (!cardex) {
+    avisos.push(`Produto ${idPro}: não havia lançamento no kardex, então o estoque não foi alterado. Confira o saldo.`);
+  } else if (ref) {
+    const sinal = tipoMov === 'E' ? '-' : '+';
+    await executar(`
+      UPDATE PRODUTOSREFEMPRESA SET ESTOQUE = ESTOQUE ${sinal} ${sqlNumero(qtd)}
+      WHERE ID_EMPRESA = ${sqlInteiro(idEmpresa)} AND ID_REF = ${sqlInteiro(ref.id_ref)}
+    `);
+  }
+
+  // Veio de DAV ou de OS (em qualquer lado da OP): refazer a reserva que a produção baixou
+  const tipoOrigem: TipoReserva | null =
+    Number(item.id_orc_item || 0) ? 'D'
+    : Number(item.id_os_item || 0) ? 'O'
+    : null;
+  const idDoc = tipoOrigem === 'O' ? Number(item.id_os) : Number(item.id_orc || 0);
+  const idItemDoc = tipoOrigem === 'O' ? Number(item.id_os_item) : Number(item.id_orc_item || 0);
+
+  if (tipoOrigem && config.desreservarDav) {
+    try {
+      const voltou = await rereservarItem(
+        idEmpresa,
+        Number(item.id_producao),
+        tipoOrigem,
+        idItemDoc,
+        Number(ref?.id_ref || 0),
+      );
+      // ponytail: a qtd. a estornar vem do movimento de des-reserva. Item que não tinha
+      // reserva não deixa esse rastro, e aí QTDADE_PRODUZIDA do DAV não baixa; se isso
+      // incomodar, gravar a qtd. na un. do documento junto com o item de origem.
+      if (voltou > 0) await desmarcarDocProduzido(tipoOrigem, idItemDoc, voltou);
+    } catch (erroReserva: any) {
+      avisos.push(`A movimentação foi estornada, mas a reserva do ${nomeDoc(tipoOrigem)} ${idDoc} não voltou (${erroReserva.message}).`);
+    }
+  }
+
+  // Excluir o item
+  await executar(`DELETE FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID = ${sqlInteiro(id)}`);
+
+  // O documento volta a ficar disponível para captura se não sobrou nada dele em OP
+  if (tipoOrigem && idDoc) {
+    const coluna = tipoOrigem === 'O' ? 'ID_OS' : 'ID_ORC';
+    const restam = await consultarUm(
+      `SELECT COUNT(*) n FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ${coluna} = :idDoc`,
+      { idDoc },
+    );
+    if (Number(restam?.n || 0) === 0) await marcarDocNaoCapturado(tipoOrigem, idDoc);
   }
 }
 
@@ -244,6 +352,15 @@ export function createProducaoRouter() {
         return res.status(400).json({ error: 'Informe pelo menos uma entrada ou saída.' });
       }
 
+      // Antes de gravar qualquer coisa: a bmAPI não tem transação
+      const semLote = await saidasSemLote(saidas || []);
+      if (semLote.length) {
+        return res.status(400).json({
+          alerta: true,
+          error: ['Informe o lote nas Saídas. Produto(s) com lote controlado:', ...semLote.map((d) => `• ${d}`)].join('\n'),
+        });
+      }
+
       const idEmpresa = config.idEmpresa;
       const agora = agoraISO();
       const dataOp = String(op?.data || hojeISO()).slice(0, 10);
@@ -309,13 +426,14 @@ export function createProducaoRouter() {
             UPDATE PROLOTES SET QTD = QTD + ${sqlNumero(e.qtdadeUnEstoque)}
             WHERE IDPRO = ${sqlInteiro(idPro)} AND LOTE = ${sqlTexto(e.lote)}
           `);
+          const idLote = await buscarIdLote(idPro, e.lote);
           await executar(`
             INSERT INTO PROLOTESCARDEX
               (ID_EMPRESA, ID_PESSOA, NOME, DATA, ID_PRO, ID_LOTE, FLUXO, QTD, LINK_TP, LINK_ID)
             VALUES
               (${sqlInteiro(idEmpresa)}, 0, 'PRODUCAO', CURRENT_DATE,
                ${sqlInteiro(idPro)},
-               (SELECT ID FROM PROLOTES WHERE IDPRO = ${sqlInteiro(idPro)} AND LOTE = ${sqlTexto(e.lote)} ORDER BY ID TOP 1),
+               ${sqlInteiro(idLote)},
                'E', ${sqlNumero(e.qtdadeUnEstoque)}, 'PR', ${sqlInteiro(idProdItem)})
           `);
         }
@@ -388,13 +506,14 @@ export function createProducaoRouter() {
             UPDATE PROLOTES SET QTD = QTD - ${sqlNumero(s.qtdadeUnEstoque)}
             WHERE IDPRO = ${sqlInteiro(idPro)} AND LOTE = ${sqlTexto(s.lote)}
           `);
+          const idLote = await buscarIdLote(idPro, s.lote);
           await executar(`
             INSERT INTO PROLOTESCARDEX
               (ID_EMPRESA, ID_PESSOA, NOME, DATA, ID_PRO, ID_LOTE, FLUXO, QTD, LINK_TP, LINK_ID)
             VALUES
               (${sqlInteiro(idEmpresa)}, 0, 'PRODUCAO', CURRENT_DATE,
                ${sqlInteiro(idPro)},
-               (SELECT ID FROM PROLOTES WHERE IDPRO = ${sqlInteiro(idPro)} AND LOTE = ${sqlTexto(s.lote)} ORDER BY ID TOP 1),
+               ${sqlInteiro(idLote)},
                'S', ${sqlNumero(s.qtdadeUnEstoque)}, 'PR', ${sqlInteiro(idProdItem)})
           `);
         }
@@ -452,111 +571,29 @@ export function createProducaoRouter() {
 
   /**
    * DELETE /api/producao/:id
-   * Exclui uma movimentação de produção e estorna Kardex e saldo de lote.
-   * Equivale a btnExcluirProducaoClick no Delphi.
+   * Exclui a OP inteira (:id = ESP_WET_PRODUCAO_OP.ID), estornando cada item.
    */
   router.delete('/producao/:id', async (req: Request, res: Response) => {
     try {
-      const id = Number(req.params.id);
-      const idEmpresa = config.idEmpresa;
+      const idOp = Number(req.params.id);
+      if (!Number.isInteger(idOp) || idOp <= 0) return res.status(400).json({ error: 'Número da OP inválido.' });
 
-      const item = await consultarUm(`
+      const itens = await consultar(`
         SELECT A.ID id, A.ID_PRODUCAO id_producao, A.TIPO_MOV tipo_mov, A.ID_PRO id_pro,
                A.QTDADE_UN_ESTOQUE qtdade_un_estoque, A.LOTE lote,
                A.ID_ORC id_orc, A.ID_ORC_ITEM id_orc_item,
                A.ID_OS id_os, A.ID_OS_ITEM id_os_item
-        FROM ESP_WET_PRODUCAO_PRODUTOS A WHERE A.ID = :id
-      `, { id });
-      if (!item) return res.status(404).json({ error: 'Movimentação não encontrada.' });
+        FROM ESP_WET_PRODUCAO_PRODUTOS A WHERE A.ID_PRODUCAO = :idOp
+        ORDER BY A.ID
+      `, { idOp });
+      if (!itens.length) return res.status(404).json({ error: `OP ${idOp} não encontrada. Atualize a lista.` });
 
-      const idPro = Number(item.id_pro);
-      const qtd = Number(item.qtdade_un_estoque || 0);
-      const tipoMov = String(item.tipo_mov || '').trim();
-      const lote = String(item.lote || '').trim();
-
-      // Estornar Kardex
-      const cardex = await consultarUm(
-        `SELECT ID id, ID_REFERENCIA id_ref FROM PRODUTOSCARDEX WHERE LINK_TP = 'PR' AND LINK_ID = :id ORDER BY ID TOP 1`,
-        { id },
-      );
-      if (cardex) await executar(`DELETE FROM PRODUTOSCARDEX WHERE ID = ${sqlInteiro(cardex.id)}`);
-
-      // Estornar lote
-      if (lote) {
-        const loteReg = await consultarUm(
-          `SELECT ID id FROM PROLOTES WHERE IDPRO = :idPro AND LOTE = :lote ORDER BY ID TOP 1`,
-          { idPro, lote },
-        );
-        if (loteReg) {
-          const sinal = tipoMov === 'E' ? '-' : '+';
-          await executar(`UPDATE PROLOTES SET QTD = QTD ${sinal} ${sqlNumero(qtd)} WHERE ID = ${sqlInteiro(loteReg.id)}`);
-          await executar(`DELETE FROM PROLOTESCARDEX WHERE LINK_TP = 'PR' AND LINK_ID = ${sqlInteiro(id)}`);
-        }
-      }
-
-      // Estornar saldo em PRODUTOSREFEMPRESA
-      const ref = await consultarUm(
-        `SELECT A.ID id_ref FROM PRODUTOSREFERENCIA A WHERE A.ID_PRODUTO = :idPro ORDER BY A.ID TOP 1`,
-        { idPro },
-      );
-      if (ref) {
-        const sinal = tipoMov === 'E' ? '-' : '+';
-        await executar(`
-          UPDATE PRODUTOSREFEMPRESA SET ESTOQUE = ESTOQUE ${sinal} ${sqlNumero(qtd)}
-          WHERE ID_EMPRESA = ${sqlInteiro(idEmpresa)} AND ID_REF = ${sqlInteiro(ref.id_ref)}
-        `);
-      }
-
-      // Veio de DAV ou de OS (em qualquer lado da OP): refazer a reserva que a produção baixou
+      // Cada item some assim que é estornado: se falhar no meio, excluir de novo continua do que sobrou
       const avisos: string[] = [];
-      const tipoOrigem: TipoReserva | null =
-        Number(item.id_orc_item || 0) ? 'D'
-        : Number(item.id_os_item || 0) ? 'O'
-        : null;
-      const idDoc = tipoOrigem === 'O' ? Number(item.id_os) : Number(item.id_orc || 0);
-      const idItemDoc = tipoOrigem === 'O' ? Number(item.id_os_item) : Number(item.id_orc_item || 0);
+      for (const item of itens) await estornarItem(item, avisos);
 
-      if (tipoOrigem && config.desreservarDav) {
-        try {
-          const voltou = await rereservarItem(
-            idEmpresa,
-            Number(item.id_producao),
-            tipoOrigem,
-            idItemDoc,
-            Number(ref?.id_ref || 0),
-          );
-          // ponytail: a qtd. a estornar vem do movimento de des-reserva. Item que não tinha
-          // reserva não deixa esse rastro, e aí QTDADE_PRODUZIDA do DAV não baixa; se isso
-          // incomodar, gravar a qtd. na un. do documento junto com o item de origem.
-          if (voltou > 0) await desmarcarDocProduzido(tipoOrigem, idItemDoc, voltou);
-        } catch (erroReserva: any) {
-          avisos.push(`A movimentação foi estornada, mas a reserva do ${nomeDoc(tipoOrigem)} ${idDoc} não voltou (${erroReserva.message}).`);
-        }
-      }
-
-      // Excluir o item
-      await executar(`DELETE FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID = ${sqlInteiro(id)}`);
-
-      // O documento volta a ficar disponível para captura se não sobrou nada dele em OP
-      if (tipoOrigem && idDoc) {
-        const coluna = tipoOrigem === 'O' ? 'ID_OS' : 'ID_ORC';
-        const restam = await consultarUm(
-          `SELECT COUNT(*) n FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ${coluna} = :idDoc`,
-          { idDoc },
-        );
-        if (Number(restam?.n || 0) === 0) await marcarDocNaoCapturado(tipoOrigem, idDoc);
-      }
-
-      // Verificar se a OP ficou sem itens e excluir a OP também
-      const idOp = Number(item.id_producao);
-      const countItens = await consultarUm(
-        `SELECT COUNT(*) n FROM ESP_WET_PRODUCAO_PRODUTOS WHERE ID_PRODUCAO = :idOp`,
-        { idOp },
-      );
-      if (Number(countItens?.n || 0) === 0) {
-        await executar(`DELETE FROM ESP_WET_PRODUCAO_TECNICOS WHERE ID_PRODUCAO = ${sqlInteiro(idOp)}`);
-        await executar(`DELETE FROM ESP_WET_PRODUCAO_OP WHERE ID = ${sqlInteiro(idOp)}`);
-      }
+      await executar(`DELETE FROM ESP_WET_PRODUCAO_TECNICOS WHERE ID_PRODUCAO = ${sqlInteiro(idOp)}`);
+      await executar(`DELETE FROM ESP_WET_PRODUCAO_OP WHERE ID = ${sqlInteiro(idOp)}`);
 
       res.json({ ok: true, avisos });
     } catch (err: any) {
