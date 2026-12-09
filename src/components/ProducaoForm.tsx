@@ -149,7 +149,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
 
   // Busca de produtos da entrada com debounce
   useEffect(() => {
-    if (!buscaEntrada.trim() || buscaEntrada.length < 2) {
+    if (!buscaEntrada.trim() || (buscaEntrada.trim().length < 2 && !/^\d+$/.test(buscaEntrada.trim()))) {
       setSugestoesEntrada([]);
       return;
     }
@@ -169,7 +169,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
 
   // Busca de produtos da saída com debounce
   useEffect(() => {
-    if (!buscaSaida.trim() || buscaSaida.length < 2) {
+    if (!buscaSaida.trim() || (buscaSaida.trim().length < 2 && !/^\d+$/.test(buscaSaida.trim()))) {
       setSugestoesSaida([]);
       return;
     }
@@ -899,7 +899,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
           buscandoEntrada,
           sugestoesEntrada,
           handleSelecionarEntrada,
-          'Pesquisar produto acabado por código ou descrição para incluir…',
+          'Pesquisar produto acabado por id, código ou descrição para incluir…',
         )}
         <div className="overflow-x-auto">
           <table className={TABELA}>
@@ -984,7 +984,7 @@ export const ProducaoForm: React.FC<ProducaoFormProps> = ({
           buscandoSaida,
           sugestoesSaida,
           handleSelecionarSaida,
-          'Pesquisar matéria-prima / insumo por código ou descrição para incluir…',
+          'Pesquisar matéria-prima / insumo por id, código ou descrição para incluir…',
         )}
         <div className="overflow-x-auto">
           <table className={TABELA}>

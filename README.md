@@ -73,6 +73,11 @@ ALTER TABLE ESP_WET_PRODUCAO_PRODUTOS ADD ID_OS_ITEM INTEGER
 
 ## Histórico
 
+### 1.0.11
+- **Pesquisa de produto pelo id**: nas Entradas e nas Saídas da OP, digitar só números busca
+  também o produto com aquele id exato (`PRODUTOSPRINCIPAL.ID`), que vem no topo da lista,
+  antes das descrições com os mesmos dígitos. Com número, a busca já começa no 1º dígito.
+
 ### 1.0.10
 - **Erro ao salvar OP com lote** (DBISAM 11949): o DBISAM não aceita subselect no `VALUES` do
   `INSERT`; o ID do lote agora é buscado antes, em consulta separada.

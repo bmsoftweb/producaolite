@@ -669,13 +669,19 @@ export function createProducaoRouter() {
   router.get('/producao/buscar-produto', async (req: Request, res: Response) => {
     try {
       const q = String(req.query.q || '').trim().toUpperCase();
-      if (!q || q.length < 2) return res.json([]);
-      const rows = await consultar(`
+      const ehId = /^\d+$/.test(q);
+      if (!q || (q.length < 2 && !ehId)) return res.json([]);
+      // Id exato primeiro, para não sumir entre as descrições que contêm os mesmos dígitos
+      const porId = ehId
+        ? await consultar(`SELECT ID id, DESCRICAO descricao, TIPO tipo, UNVENDA un FROM PRODUTOSPRINCIPAL WHERE ID = :id`, { id: Number(q) })
+        : [];
+      const porDescricao = await consultar(`
         SELECT ID id, DESCRICAO descricao, TIPO tipo, UNVENDA un
         FROM PRODUTOSPRINCIPAL
         WHERE UPPER(DESCRICAO) LIKE '%${q.replace(/'/g, "''")}%'
         ORDER BY DESCRICAO TOP 30
       `);
+      const rows = [...porId, ...porDescricao.filter((r) => !porId.some((p) => Number(p.id) === Number(r.id)))];
       res.json(rows.map((r) => ({
         id: Number(r.id),
         descricao: String(r.descricao || '').trim(),
